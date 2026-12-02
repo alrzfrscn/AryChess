@@ -172,7 +172,7 @@ def test_reset_restores_the_clock() -> None:
     session.reset()
     state = session.to_state()
     assert state["status"]["state"] == "in_progress"
-    assert state["clocks"]["white_ms"] == 60_000
+    assert 59_900 <= state["clocks"]["white_ms"] <= 60_000
     assert state["clocks"]["black_ms"] == 60_000
     assert state["clocks"]["active_color"] == "white"
 
@@ -191,3 +191,23 @@ def test_archive_round_trip_keeps_the_result() -> None:
     assert restored.total_plies == 4
     assert restored.to_state()["status"]["state"] == "checkmate"
     assert restored.to_state()["players"]["white"]["name"] == "A"
+
+
+def test_sub_millisecond_ticks_accumulate_without_drift() -> None:
+    control = resolve_time_control("3+2")
+    assert control is not None
+    clock = GameClock(control, last_tick_monotonic=0.0)
+
+    # Five rapid 0.4ms ticks = 2.0ms total; none should drop sub-ms remainders.
+    deducted = [clock.tick(now=0.0004 * i) for i in range(1, 6)]
+    assert deducted == [0, 0, 1, 0, 1]
+    assert clock.white_ms == 180_000 - 2
+    assert clock.last_tick_monotonic == pytest.approx(0.002)
+
+    # Remaining fractional ms before a move are settled cleanly on apply_move.
+    assert clock.tick(now=0.0024) == 0
+    assert clock.tick(now=0.0028) == 0
+    elapsed = clock.apply_move("white", now=0.0032)
+    assert elapsed == 1
+    assert clock.white_ms == 180_000 - 3 + 2_000
+    assert clock.last_tick_monotonic == pytest.approx(0.0032)

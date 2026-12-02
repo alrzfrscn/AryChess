@@ -489,3 +489,44 @@ def test_depth_at_the_cap_skips_confirmation_and_leaves_candidates_unconfirmed()
     candidates = [move for move in report["moves"] if move["needs_confirmation"]]
     assert candidates
     assert all(move["confirmed"] is False for move in candidates)
+
+
+def test_line_win_white_uses_1000cp_ceiling_even_when_1500cp_win_prob_present() -> None:
+    from chess_master.analysis.review import _line_win_white
+    from chess_master.analysis.winprob import review_win_probability
+
+    line = {"rank": 1, "uci": "e2e4", "score_cp": 1400, "win_prob_white": 99.4}
+    expected = review_win_probability(1000)
+    assert _line_win_white(line) == pytest.approx(expected)
+
+    moves = ("e2e4",)
+    fens = _fen_sequence(chess.STARTING_FEN, moves)
+
+    def search(board: chess.Board, depth: int, multipv: int) -> ReviewSearchResult:
+        return ReviewSearchResult(
+            lines=[
+                {
+                    "rank": 1,
+                    "uci": "e2e4" if board.fen() == fens[0] else None,
+                    "score_cp": 1400,
+                    "win_prob_white": 99.4,
+                }
+            ],
+            depth=depth,
+            time_ms=2,
+        )
+
+    report = run_game_review(
+        ReviewRequest(
+            game_id="ceiling",
+            start_fen=chess.STARTING_FEN,
+            moves=moves,
+            preset="fast",
+            use_book=False,
+        ),
+        search,
+        confirm=False,
+    )
+    move = report["moves"][0]
+    assert move["win_before_white"] == pytest.approx(round(expected, 2))
+    assert move["multi_pv"][0]["win_prob_white"] == pytest.approx(round(expected, 2))

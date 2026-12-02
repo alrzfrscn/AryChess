@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import chess
 import pytest
 
 from chess_master.bridge.api import ChessMasterApi
@@ -240,3 +241,14 @@ def test_archive_round_trips_the_bot_pace() -> None:
     restored = assert_ok(api.load_archived_game(game_id))
     assert restored["engine"]["bot_pace"] == "rapid"
     assert restored["mode"] == "stockfish"
+
+
+def test_opening_explorer_knight_cycle_uses_start_fen() -> None:
+    api = ChessMasterApi(db_path=":memory:")
+    for move in ("Nf3", "Nf6", "Ng1", "Ng8"):
+        assert_ok(api.make_move(move))
+
+    data = assert_ok(api.get_opening_explorer())
+    assert data["continuations"]
+    for item in data["continuations"]:
+        assert chess.Move.from_uci(item["uci"]) in api._session.board.legal_moves

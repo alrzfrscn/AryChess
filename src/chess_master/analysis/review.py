@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -69,6 +70,8 @@ CONFIRM_DEPTH_BONUS = 2
 CONFIRM_DEPTH_CAP = 18
 MAX_CPL = 1000
 MAX_CONFIRM_ROUNDS = 3
+MAX_CLIENT_LINES = 10
+MAX_CLIENT_PV = 32
 KEY_MOMENT_CLASSES = ("brilliant", "great", "inaccuracy", "mistake", "miss", "blunder")
 
 REVIEW_PRESETS: dict[str, dict[str, Any]] = {
@@ -209,12 +212,12 @@ def _line_win_white(line: Mapping[str, Any] | None) -> float | None:
         if score is not None:
             return 100.0 if float(score) > 0 else 0.0 if float(score) < 0 else 50.0
         return 50.0
-    win = line.get("win_prob_white")
-    if win is not None:
-        return _clamp(float(win), 0.0, 100.0)
     score = line.get("score_cp")
     if score is not None:
         return review_win_probability(float(score))
+    win = line.get("win_prob_white")
+    if win is not None:
+        return _clamp(float(win), 0.0, 100.0)
     return None
 
 
@@ -499,6 +502,30 @@ def confirm_positions(
     )
 
 
+def _coerce_int(value: Any, field: str) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a whole number.")
+    if isinstance(value, float):
+        if not math.isfinite(value) or not value.is_integer():
+            raise ValueError(f"{field} must be a whole number.")
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a whole number.") from exc
+
+
+def _coerce_finite_float(value: Any, field: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a finite number.")
+    try:
+        num = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a finite number.") from exc
+    if not math.isfinite(num):
+        raise ValueError(f"{field} must be a finite number.")
+    return num
+
+
 def _client_line(raw: Mapping[str, Any], rank: int) -> dict[str, Any]:
     """Normalize one browser MultiPV line into the pipeline's wire shape."""
 
@@ -506,31 +533,40 @@ def _client_line(raw: Mapping[str, Any], rank: int) -> dict[str, Any]:
     uci = raw.get("uci") or best.get("uci")
     score = raw.get("score_cp")
     mate = raw.get("mate")
-    try:
-        score_cp = int(score) if score is not None else None
-        mate_value = int(mate) if mate is not None else None
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Engine scores must be whole numbers.") from exc
+    score_cp = _coerce_int(score, "Engine score_cp") if score is not None else None
+    mate_value = _coerce_int(mate, "Engine mate") if mate is not None else None
     win = raw.get("win_prob_white")
-    if win is None:
-        if mate_value is not None:
-            win = 100.0 if mate_value > 0 else 0.0
-        elif score_cp is not None:
-            win = review_win_probability(score_cp)
-        else:
-            raise ValueError("An engine line needs a score or a mate distance.")
+    if win is not None:
+        win_prob = _clamp(_coerce_finite_float(win, "win_prob_white"), 0.0, 100.0)
+    elif mate_value is not None:
+        win_prob = 100.0 if mate_value > 0 else 0.0
+    elif score_cp is not None:
+        win_prob = review_win_probability(score_cp)
+    else:
+        raise ValueError("An engine line needs a score or a mate distance.")
+    raw_rank = raw.get("rank")
+    if raw_rank is not None:
+        parsed_rank = _coerce_int(raw_rank, "Engine line rank")
+        if parsed_rank < 0:
+            raise ValueError("Engine line rank must be positive.")
+        line_rank = parsed_rank or rank
+    else:
+        line_rank = rank
     pv = raw.get("pv_uci") or raw.get("pv") or []
     if not isinstance(pv, Sequence) or isinstance(pv, (str, bytes)):
         raise ValueError("An engine line's PV must be a list.")
+    pv_san_raw = raw.get("pv_san") or []
+    if not isinstance(pv_san_raw, Sequence) or isinstance(pv_san_raw, (str, bytes)):
+        raise ValueError("An engine line's SAN PV must be a list.")
     return {
-        "rank": int(raw.get("rank") or rank),
+        "rank": line_rank,
         "uci": str(uci) if uci else None,
         "san": raw.get("san"),
         "score_cp": score_cp,
         "mate": mate_value,
-        "win_prob_white": _clamp(float(win), 0.0, 100.0),
-        "pv_uci": [str(move) for move in pv if move],
-        "pv_san": [str(move) for move in (raw.get("pv_san") or []) if move],
+        "win_prob_white": win_prob,
+        "pv_uci": [str(move) for move in pv[:MAX_CLIENT_PV] if move],
+        "pv_san": [str(move) for move in pv_san_raw[:MAX_CLIENT_PV] if move],
     }
 
 
@@ -550,10 +586,7 @@ def search_results_from_payload(
         raise ValueError("Client evaluations must be an object keyed by position.")
     results: dict[int, ReviewSearchResult] = {}
     for key, raw in payload.items():
-        try:
-            index = int(key)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Client evaluation keys must be position indexes.") from exc
+        index = _coerce_int(key, "Client evaluation key")
         if index < 0 or index > len(request.moves):
             raise ValueError(f"Client evaluation index {index} is outside the game.")
         if not isinstance(raw, Mapping):
@@ -561,6 +594,10 @@ def search_results_from_payload(
         lines = raw.get("lines")
         if not isinstance(lines, Sequence) or isinstance(lines, (str, bytes)):
             raise ValueError("Each client evaluation needs a list of lines.")
+        if len(lines) > MAX_CLIENT_LINES:
+            raise ValueError(
+                f"Each position can include at most {MAX_CLIENT_LINES} engine lines."
+            )
         normalized = [
             _client_line(line, position)
             for position, line in enumerate(lines, start=1)
@@ -568,17 +605,33 @@ def search_results_from_payload(
         ]
         if not normalized:
             continue
-        try:
-            depth = int(raw.get("depth") or request.base_depth)
-        except (TypeError, ValueError) as exc:
-            raise ValueError("Client evaluation depth must be a number.") from exc
+        raw_depth = raw.get("depth")
+        depth = _coerce_int(raw_depth, "Client evaluation depth") if raw_depth is not None else request.base_depth
+        if depth == 0:
+            depth = request.base_depth
+        if depth < 0:
+            raise ValueError("Client evaluation depth must be positive.")
+        raw_multipv = raw.get("multipv")
+        multipv = _coerce_int(raw_multipv, "Client evaluation multipv") if raw_multipv is not None else len(normalized)
+        if multipv == 0:
+            multipv = len(normalized)
+        if multipv < 0:
+            raise ValueError("Client evaluation multipv must be positive.")
+        raw_nodes = raw.get("nodes")
+        nodes = _coerce_int(raw_nodes, "Client evaluation nodes") if raw_nodes is not None else 0
+        if nodes < 0:
+            raise ValueError("Client evaluation nodes cannot be negative.")
+        raw_time_ms = raw.get("time_ms")
+        time_ms = _coerce_int(raw_time_ms, "Client evaluation time_ms") if raw_time_ms is not None else 0
+        if time_ms < 0:
+            raise ValueError("Client evaluation time_ms cannot be negative.")
         results[index] = ReviewSearchResult(
             lines=normalized,
             depth=depth,
-            multipv=int(raw.get("multipv") or len(normalized)),
+            multipv=multipv,
             cached=bool(raw.get("cached")),
-            nodes=int(raw.get("nodes") or 0),
-            time_ms=int(raw.get("time_ms") or 0),
+            nodes=nodes,
+            time_ms=time_ms,
             terminal=raw.get("terminal"),
         )
     for index, board in enumerate(_replay(request)):
@@ -734,9 +787,7 @@ def _apply_evals(
                     "rank": line.get("rank", index + 1),
                     "uci": _line_uci(line),
                     "san": _line_san(line, board_before, _line_uci(line)),
-                    "win_prob_white": round(float(line["win_prob_white"]), 2)
-                    if line.get("win_prob_white") is not None
-                    else _round(_line_win_white(line)),
+                    "win_prob_white": _round(_line_win_white(line)),
                     "score_cp": _line_cp_white(line),
                     "mate": _line_mate(line),
                 }

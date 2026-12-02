@@ -137,6 +137,12 @@ def static_exchange_evaluation(board: chess.Board, square: int, side: chess.Colo
     negative because the side may decline the exchange.
     """
 
+    if board.turn != side:
+        eval_board = board.copy(stack=False)
+        eval_board.turn = side
+        eval_board.ep_square = None
+        board = eval_board
+
     attackers = board.attackers(side, square)
     target = board.piece_at(square)
     if not attackers or target is None:

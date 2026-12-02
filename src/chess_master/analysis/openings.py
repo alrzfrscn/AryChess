@@ -131,12 +131,17 @@ class OpeningBook:
         self.lines = source
         self._root: dict[str, Any] = {"children": {}}
         self._epd: dict[str, OpeningLine] = {}
+        self._short_epd: dict[str, OpeningLine] = {}
         self._polyglot_reader: Any | None = None
         self._polyglot_path: Path | None = None
         for line in source:
             self._insert(line)
-            if line.epd and line.epd not in self._epd:
-                self._epd[line.epd] = line
+            if line.epd:
+                if line.epd not in self._epd:
+                    self._epd[line.epd] = line
+                short_epd = " ".join(line.epd.split()[:3])
+                if short_epd and short_epd not in self._short_epd:
+                    self._short_epd[short_epd] = line
         if polyglot_path:
             self._load_polyglot(polyglot_path)
 
@@ -188,10 +193,7 @@ class OpeningBook:
         # Some transpositions differ only by the en-passant field. Fall back to
         # the first three fields (piece placement, side, castling).
         short = " ".join(epd.split()[:3])
-        for candidate_epd, candidate in self._epd.items():
-            if " ".join(candidate_epd.split()[:3]) == short:
-                return candidate
-        return None
+        return self._short_epd.get(short)
 
     def detect(self, moves: Sequence[str]) -> OpeningInfo:
         """Walk the UCI prefix and return the deepest named opening.
@@ -313,15 +315,27 @@ class OpeningBook:
     def explore(self, moves: Sequence[str], fen: str | None = None) -> dict[str, Any]:
         """Book continuations for the position after a UCI prefix.
 
-        ``fen`` lets a session restore a transposed position: when the prefix
-        leaves the trie, a known EPD match re-enters it at the matching node.
+        ``fen`` is the starting FEN of the session. Standard starts walk the
+        UCI trie and fall back to EPD transposition lookup; custom FENs rely on
+        EPD lookup so non-standard positions never match the standard trie.
         """
 
         uci = tuple(str(move) for move in moves)
-        node, best, depth = self._walk(uci)
+        is_standard = fen is None or fen.strip() == chess.STARTING_FEN
         board = self._board_from(fen, uci)
         transposed_line: OpeningLine | None = None
-        if depth < len(uci) or best is None:
+        if is_standard:
+            node, best, depth = self._walk(uci)
+            if depth < len(uci) or best is None:
+                transposed_line = self.lookup_position(board)
+                if transposed_line is not None:
+                    node, matched, _ = self._walk(transposed_line.uci)
+                    if matched is not None:
+                        best, depth, board = matched, len(uci), self._board_from(None, transposed_line.uci)
+                    else:
+                        transposed_line = None
+        else:
+            node, best, depth = {"children": {}}, None, -1
             transposed_line = self.lookup_position(board)
             if transposed_line is not None:
                 node, matched, _ = self._walk(transposed_line.uci)
@@ -331,7 +345,7 @@ class OpeningBook:
                     transposed_line = None
 
         if best is None:
-            name = "Starting position" if not uci else "Out of book"
+            name = "Starting position" if (not uci and is_standard) else "Out of book"
             current = {
                 "eco": None,
                 "name": name,

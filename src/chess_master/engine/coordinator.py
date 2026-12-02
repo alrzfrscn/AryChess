@@ -99,14 +99,16 @@ class EngineCoordinator:
         # tokens and listeners, so two tabs can analyse or play at once.
         self._owner_id = uuid.uuid4().hex
         self._owner_support: dict[str, bool] = {}
-        self._worker.set_callbacks(
-            on_analysis=self._on_analysis,
-            on_bot_move=self._on_bot_move,
-            on_review_progress=self._on_review_progress,
-            on_review_complete=self._on_review_complete,
-            on_error=self._on_error,
-        )
-        self._register_listener()
+        if getattr(self._worker, "set_listener", None) is not None:
+            self._register_listener()
+        else:
+            self._worker.set_callbacks(
+                on_analysis=self._on_analysis,
+                on_bot_move=self._on_bot_move,
+                on_review_progress=self._on_review_progress,
+                on_review_complete=self._on_review_complete,
+                on_error=self._on_error,
+            )
         self._token: EngineToken | None = None
         self._analysis: dict[str, Any] | None = None
         self._pending_bot: dict[str, Any] | None = None
@@ -188,6 +190,15 @@ class EngineCoordinator:
 
     def bind(self, session: "GameSession") -> EngineToken:
         token = self.token_for(session)
+        signature = line_signature(session.game_id, session.start_fen, session.move_ucis())
+        with self._lock:
+            should_cancel = bool(
+                self._review is not None
+                and self._review.get("status") in {"queued", "running"}
+                and self._review_signature != signature
+            )
+        if should_cancel:
+            self._call_worker("cancel_review")
         with self._lock:
             self._reset_review()
             self._reset_for(token)

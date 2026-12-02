@@ -298,3 +298,144 @@ def test_custom_clock_survives_a_timeout_archive(tmp_path: Path) -> None:
         assert loaded["clocks"]["white_ms"] == 0
     finally:
         api._shutdown()
+
+
+def test_reset_game_generates_new_id_and_does_not_overwrite_archive(tmp_path: Path) -> None:
+    api = ChessMasterApi(db_path=tmp_path / "reset.db")
+    try:
+        first = _fools_mate(api, "First White", "First Black")
+        old_id = first["game_id"]
+        report = _report(first)
+        api._engine.restore_review(report, signature=report["signature"], preset="standard")
+        api.get_game_review()
+
+        reset_state = api.reset_game()["data"]
+        new_id = reset_state["game_id"]
+        assert new_id != old_id
+        assert api.get_game_review()["data"]["review"]["status"] == "idle"
+
+        for move in ("e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"):
+            api.make_move(move)
+
+        archive = api.list_archived_games()["data"]
+        assert archive["total"] == 2
+        by_id = {row["game_id"]: row for row in archive["games"]}
+        assert old_id in by_id
+        assert new_id in by_id
+        assert by_id[old_id]["white_name"] == "First White"
+        assert by_id[old_id]["review_signature"] == report["signature"]
+        assert by_id[new_id]["review_signature"] is None
+    finally:
+        api._shutdown()
+
+
+def test_migrate_upgrades_pre_client_id_schema_with_proper_types(tmp_path: Path) -> None:
+    import sqlite3
+    from chess_master.storage.db import GAME_COLUMNS, GameStore
+
+    db_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """
+        CREATE TABLE games (
+            game_id TEXT PRIMARY KEY,
+            created_at TEXT,
+            updated_at TEXT,
+            mode TEXT,
+            result TEXT,
+            pgn TEXT
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO games (game_id, created_at, updated_at, mode, result, pgn) "
+        "VALUES ('old1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', 'pass_play', '1-0', '1. e4 *')"
+    )
+    conn.commit()
+    conn.close()
+
+    store = GameStore(db_path)
+    try:
+        cols = {row[1]: row[2] for row in store._conn.execute("PRAGMA table_info(games)")}
+        assert set(GAME_COLUMNS).issubset(cols)
+        assert cols["bot_elo"] == "INTEGER"
+        assert cols["total_plies"] == "INTEGER"
+        assert cols["white_accuracy"] == "REAL"
+        assert cols["black_acpl"] == "REAL"
+        assert cols["white_estimated_elo"] == "INTEGER"
+        assert cols["brilliant_count"] == "INTEGER"
+        assert cols["client_id"] == "TEXT"
+
+        indexes = {row[1] for row in store._conn.execute("PRAGMA index_list(games)")}
+        assert "games_client_updated" in indexes
+
+        rows, total = store.list_games(client_id="local")
+        assert total == 1
+        assert rows[0]["game_id"] == "old1"
+        assert rows[0]["client_id"] == "local"
+    finally:
+        store.close()
+
+
+def test_compressed_review_round_trip_and_legacy_plain_json(tmp_path: Path) -> None:
+    import json
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(tmp_path / "reviews.db")
+    try:
+        store.upsert_game({"game_id": "g1", "client_id": "local", "pgn": "1. e4 *"})
+        store.upsert_game({"game_id": "g2", "client_id": "local", "pgn": "1. d4 *"})
+
+        large_report = {"game_id": "g1", "signature": "sig1", "moves": [{"ply": i} for i in range(1, 60)]}
+        store.save_review(
+            "g1",
+            signature="sig1",
+            preset="standard",
+            schema_version=2,
+            report=large_report,
+            client_id="local",
+        )
+        raw_stored = store._conn.execute(
+            "SELECT report_json FROM reviews WHERE game_id = 'g1'"
+        ).fetchone()[0]
+        assert isinstance(raw_stored, bytes)
+        assert len(raw_stored) < len(json.dumps(large_report).encode("utf-8"))
+
+        decoded = store.get_review("g1")
+        assert decoded is not None
+        assert decoded["report"] == large_report
+
+        legacy_report = {"game_id": "g2", "signature": "sig2", "moves": [{"ply": 1}]}
+        store._conn.execute(
+            "INSERT INTO reviews (game_id, signature, preset, schema_version, completed_at, report_json) "
+            "VALUES ('g2', 'sig2', 'fast', 2, '2026-01-01T00:00:00Z', ?)",
+            (json.dumps(legacy_report),),
+        )
+        store._conn.commit()
+        decoded_legacy = store.get_review("g2")
+        assert decoded_legacy is not None
+        assert decoded_legacy["report"] == legacy_report
+    finally:
+        store.close()
+
+
+def test_export_archive_pgn_bulk_query_respects_client_id(tmp_path: Path) -> None:
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(tmp_path / "bulk.db")
+    api_a = ChessMasterApi(store=store, client_id="client-a")
+    api_b = ChessMasterApi(store=store, client_id="client-b")
+    try:
+        g_a1 = _fools_mate(api_a, "A1 White", "A1 Black")["game_id"]
+        g_b1 = _fools_mate(api_b, "B1 White", "B1 Black")["game_id"]
+        g_a2 = _fools_mate(api_a, "A2 White", "A2 Black")["game_id"]
+
+        exported = api_a.export_archive_pgn([g_a1, g_b1, g_a2, "missing"])["data"]
+        assert exported["count"] == 2
+        assert "A1 White" in exported["pgn"]
+        assert "A2 White" in exported["pgn"]
+        assert "B1 White" not in exported["pgn"]
+    finally:
+        api_a._detach()
+        api_b._detach()
+        store.close()

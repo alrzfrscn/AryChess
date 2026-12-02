@@ -208,3 +208,61 @@ def test_wasm_is_served_with_the_right_mime_type() -> None:
     finally:
         server.stop()
         api._shutdown()
+
+
+@pytest.mark.parametrize(
+    "bad_entry",
+    [
+        {"lines": [{"rank": "first", "uci": "e2e4", "score_cp": 15}], "depth": 10},
+        {"lines": [{"rank": True, "uci": "e2e4", "score_cp": 15}], "depth": 10},
+        {"lines": [{"rank": float("nan"), "uci": "e2e4", "score_cp": 15}], "depth": 10},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15}], "depth": 10, "nodes": "many"},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15}], "depth": 10, "nodes": True},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15}], "depth": 10, "time_ms": "fast"},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15}], "depth": 10, "multipv": False},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15, "win_prob_white": float("nan")}], "depth": 10},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15, "win_prob_white": float("inf")}], "depth": 10},
+        {"lines": [{"rank": 1, "uci": "e2e4", "score_cp": 15, "win_prob_white": True}], "depth": 10},
+        {
+            "lines": [{"rank": idx, "uci": "e2e4", "score_cp": 15} for idx in range(1, 12)],
+            "depth": 10,
+        },
+    ],
+)
+def test_client_review_rejects_malformed_or_oversized_payloads(bad_entry: dict) -> None:
+    api = ChessMasterApi(db_path=":memory:")
+    try:
+        assert_ok(api.new_game("pass_play"))
+        assert_ok(api.make_move("e2e4"))
+        plan = assert_ok(api.prepare_client_review("fast", {"use_book": False}))
+        payload = _payload(plan, {0: 15, 1: 20}, plan["base_depth"])
+        payload["0"] = bad_entry
+
+        response = api.complete_client_review("fast", payload, {"use_book": False})
+        assert response["ok"] is False
+        assert response["error"]["code"] == "invalid_input"
+    finally:
+        api._shutdown()
+
+
+def test_client_review_caps_pv_length_at_32() -> None:
+    from chess_master.analysis.review import search_results_from_payload
+
+    request = ReviewRequest(
+        game_id="pv-cap",
+        start_fen=chess.STARTING_FEN,
+        moves=("e2e4",),
+        preset="fast",
+        use_book=False,
+    )
+    long_pv = ["e2e4"] * 50
+    parsed = search_results_from_payload(
+        request,
+        {
+            "0": {
+                "lines": [{"rank": 1, "uci": "e2e4", "score_cp": 20, "pv_uci": long_pv}],
+                "depth": 10,
+            }
+        },
+    )
+    assert len(parsed[0].lines[0]["pv_uci"]) == 32

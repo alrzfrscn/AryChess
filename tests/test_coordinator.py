@@ -131,3 +131,48 @@ def test_low_bot_clock_shortens_the_delay() -> None:
 
     session.clock.black_ms = 60_000
     assert all(1.5 <= bot_move_delay(session) <= 2.5 for _ in range(40))
+
+
+def test_bind_cancels_active_review_when_switching_games() -> None:
+    session_a = GameSession.new_game("pass_play")
+    session_a.make_move("e4")
+    session_b = GameSession.new_game("pass_play")
+    session_b.make_move("d4")
+
+    coordinator, worker = _coordinator_with_review(session_a)
+    coordinator.bind(session_b)
+
+    assert worker.cancelled_reviews == 1
+    assert coordinator.game_review()["status"] == "idle"
+
+
+def test_second_coordinator_does_not_clobber_worker_routing() -> None:
+    from chess_master.engine.stockfish import StockfishManager
+
+    worker = StockfishManager()
+    sentinel_calls: list[str] = []
+
+    def sentinel_analysis(token, payload) -> None:
+        sentinel_calls.append(token.game_id)
+
+    worker.set_callbacks(on_analysis=sentinel_analysis)
+
+    first = EngineCoordinator(worker=worker)
+    second = EngineCoordinator(worker=worker)
+    try:
+        assert worker._on_analysis is sentinel_analysis
+
+        session_a = GameSession.new_game("pass_play")
+        session_b = GameSession.new_game("pass_play")
+        token_a = first.bind(session_a)
+        token_b = second.bind(session_b)
+
+        worker._emit_analysis(first.owner_id, token_a, {"token": token_a.to_dict(), "depth": 10})
+        worker._emit_analysis(second.owner_id, token_b, {"token": token_b.to_dict(), "depth": 12})
+
+        assert first.evaluation(session_a)["depth"] == 10
+        assert second.evaluation(session_b)["depth"] == 12
+        assert sentinel_calls == []
+    finally:
+        first.detach()
+        second.detach()

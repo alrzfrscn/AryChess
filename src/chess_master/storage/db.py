@@ -10,7 +10,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Mapping
+import zlib
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,19 @@ _REVIEW_COLUMNS = frozenset(
         "review_signature",
     }
 )
+
+_COLUMN_TYPES: dict[str, str] = {
+    "bot_elo": "INTEGER",
+    "total_plies": "INTEGER",
+    "white_accuracy": "REAL",
+    "black_accuracy": "REAL",
+    "white_acpl": "REAL",
+    "black_acpl": "REAL",
+    "white_estimated_elo": "INTEGER",
+    "black_estimated_elo": "INTEGER",
+    "brilliant_count": "INTEGER",
+    "blunder_count": "INTEGER",
+}
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -154,6 +168,9 @@ class GameStore:
             self._conn.execute("PRAGMA foreign_keys = ON")
             if self.path != ":memory:":
                 self._conn.execute("PRAGMA journal_mode = WAL")
+                self._conn.execute("PRAGMA synchronous = NORMAL")
+                self._conn.execute("PRAGMA temp_store = MEMORY")
+                self._conn.execute("PRAGMA cache_size = -32000")
             self._conn.executescript(_SCHEMA)
             self._migrate()
             self._conn.commit()
@@ -167,10 +184,15 @@ class GameStore:
             self._conn.execute(
                 "ALTER TABLE games ADD COLUMN client_id TEXT NOT NULL DEFAULT 'local'"
             )
-            self._conn.execute("UPDATE games SET client_id = 'local' WHERE client_id IS NULL")
+        self._conn.execute("UPDATE games SET client_id = 'local' WHERE client_id IS NULL")
         for column in GAME_COLUMNS:
             if column not in existing and column != "client_id":
-                self._conn.execute(f"ALTER TABLE games ADD COLUMN {column} TEXT")
+                col_type = _COLUMN_TYPES.get(column, "TEXT")
+                self._conn.execute(f"ALTER TABLE games ADD COLUMN {column} {col_type}")
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS games_client_updated "
+            "ON games (client_id, updated_at DESC)"
+        )
 
     # -- games -----------------------------------------------------------
     def upsert_game(self, record: Mapping[str, Any]) -> dict[str, Any]:
@@ -198,8 +220,7 @@ class GameStore:
             self._conn.execute(
                 f"INSERT INTO games ({columns}) VALUES ({placeholders}) "
                 f"ON CONFLICT(game_id) DO UPDATE SET {updates} "
-                "WHERE COALESCE(games.client_id, 'local') "
-                "= COALESCE(excluded.client_id, 'local')",
+                "WHERE games.client_id = excluded.client_id",
                 [row[column] for column in GAME_COLUMNS],
             )
             self._conn.commit()
@@ -215,6 +236,38 @@ class GameStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_games_by_ids(
+        self,
+        game_ids: Sequence[str],
+        client_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch multiple games in bulk using parameterized IN queries."""
+
+        ordered_ids = list(
+            dict.fromkeys(str(gid).strip() for gid in game_ids if str(gid).strip())
+        )
+        if not ordered_ids:
+            return []
+        by_id: dict[str, dict[str, Any]] = {}
+        chunk_size = 500
+        with self._lock:
+            for start in range(0, len(ordered_ids), chunk_size):
+                chunk = ordered_ids[start : start + chunk_size]
+                placeholders = ", ".join("?" for _ in chunk)
+                params: list[Any] = list(chunk)
+                scope = ""
+                if client_id is not None:
+                    scope = " AND client_id = ?"
+                    params.append(str(client_id))
+                rows = self._conn.execute(
+                    f"SELECT * FROM games WHERE game_id IN ({placeholders}){scope}",
+                    params,
+                ).fetchall()
+                for row in rows:
+                    item = dict(row)
+                    by_id[str(item["game_id"])] = item
+        return [by_id[gid] for gid in ordered_ids if gid in by_id]
+
     def list_games(
         self,
         *,
@@ -227,7 +280,7 @@ class GameStore:
         where: list[str] = []
         params: list[Any] = []
         if client_id:
-            where.append("COALESCE(client_id, 'local') = ?")
+            where.append("client_id = ?")
             params.append(str(client_id))
         if mode:
             where.append("mode = ?")
@@ -257,7 +310,7 @@ class GameStore:
         scope = ""
         params: list[Any] = [str(game_id)]
         if client_id is not None:
-            scope = " AND COALESCE(client_id, 'local') = ?"
+            scope = " AND client_id = ?"
             params.append(str(client_id))
         with self._lock:
             cursor = self._conn.execute(
@@ -269,7 +322,7 @@ class GameStore:
     def clear(self, *, client_id: str | None = None) -> int:
         with self._lock:
             if client_id:
-                scope = "COALESCE(client_id, 'local') = ?"
+                scope = "client_id = ?"
                 count_sql = f"SELECT COUNT(*) FROM games WHERE {scope}"
                 deleted = int(
                     self._conn.execute(count_sql, (str(client_id),)).fetchone()[0]
@@ -305,6 +358,22 @@ class GameStore:
             pass
 
     # -- reviews ---------------------------------------------------------
+    @staticmethod
+    def _decode_report(raw: Any) -> Any:
+        if raw is None or raw == "" or raw == b"":
+            return {}
+        if isinstance(raw, (bytes, bytearray, memoryview)):
+            blob = bytes(raw)
+            try:
+                text = zlib.decompress(blob).decode("utf-8")
+            except (zlib.error, UnicodeDecodeError):
+                text = blob.decode("utf-8")
+        elif isinstance(raw, str):
+            text = raw
+        else:
+            return None
+        return json.loads(text)
+
     def save_review(
         self,
         game_id: str,
@@ -316,12 +385,16 @@ class GameStore:
         completed_at: str | None = None,
         client_id: str | None = None,
     ) -> None:
-        payload = report if isinstance(report, str) else json.dumps(report, ensure_ascii=False)
+        raw_json = (
+            report
+            if isinstance(report, str)
+            else json.dumps(report, ensure_ascii=False, separators=(",", ":"))
+        )
+        payload = zlib.compress(raw_json.encode("utf-8"), level=6)
         with self._lock:
             if client_id is not None:
                 owner = self._conn.execute(
-                    "SELECT 1 FROM games WHERE game_id = ? "
-                    "AND COALESCE(client_id, 'local') = ?",
+                    "SELECT 1 FROM games WHERE game_id = ? AND client_id = ?",
                     (str(game_id), str(client_id)),
                 ).fetchone()
                 if owner is None:
@@ -354,14 +427,14 @@ class GameStore:
             return None
         record = dict(row)
         try:
-            record["report"] = json.loads(record.get("report_json") or "{}")
-        except ValueError:
+            record["report"] = self._decode_report(record.get("report_json"))
+        except (ValueError, UnicodeDecodeError):
             record["report"] = None
         return record
 
     # -- diagnostics -----------------------------------------------------
     def stats(self, *, client_id: str | None = None) -> dict[str, Any]:
-        scope = " WHERE COALESCE(client_id, 'local') = ?" if client_id else ""
+        scope = " WHERE client_id = ?" if client_id else ""
         params = (str(client_id),) if client_id else ()
         with self._lock:
             row = self._conn.execute(
@@ -400,7 +473,7 @@ class GameStore:
         """Reviewed games, oldest first, for the performance sparkline."""
 
         limit = max(1, min(int(limit), 50))
-        scope = " AND COALESCE(client_id, 'local') = ?" if client_id else ""
+        scope = " AND client_id = ?" if client_id else ""
         params: tuple[Any, ...] = (str(client_id), limit) if client_id else (limit,)
         with self._lock:
             rows = self._conn.execute(

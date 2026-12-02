@@ -804,6 +804,8 @@ class GameSession:
         self._board = self._root_board.copy()
         self._moves.clear()
         self._view_ply = 0
+        self._game_id = uuid.uuid4().hex[:12]
+        self._created_at = _utc_now()
         self._headers["Result"] = "*"
         self._import_meta = None
         self._start_comment = ""

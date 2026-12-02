@@ -213,3 +213,50 @@ def test_opening_info_marks_polyglot_only_lines() -> None:
     )
     assert info.found is True
     assert info.to_dict()["source"] == "polyglot"
+
+
+def test_explore_custom_non_standard_fen_does_not_match_starting_trie() -> None:
+    book = get_default_book()
+    custom_fen = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
+
+    initial = book.explore([], custom_fen)
+    assert initial["in_book"] is False
+    assert initial["continuations"] == []
+    assert initial["current"]["eco"] is None
+    assert initial["current"]["name"] == "Out of book"
+
+    after_move = book.explore(["e2e4"], custom_fen)
+    assert after_move["in_book"] is False
+    assert after_move["continuations"] == []
+    assert after_move["current"]["eco"] is None
+
+
+def test_lookup_position_uses_short_epd_index_for_en_passant_transposition() -> None:
+    board = chess.Board()
+    for uci in ("e2e4", "e7e5"):
+        board.push_uci(uci)
+    # Force an en-passant field mismatch against a stored line EPD.
+    epd_with_ep = " ".join(board.fen().split()[:3]) + " e6"
+    line = OpeningLine(
+        eco="C20",
+        name="King's Pawn Game",
+        uci=("e2e4", "e7e5"),
+        epd=epd_with_ep,
+    )
+    book = OpeningBook(lines=[line])
+    board_without_ep = chess.Board("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2")
+    assert " ".join(board_without_ep.fen().split()[:4]) not in book._epd
+    matched = book.lookup_position(board_without_ep)
+    assert matched is not None
+    assert matched.eco == "C20"
+
+
+def test_explore_knight_cycle_returns_legal_continuations() -> None:
+    moves = ["g1f3", "g8f6", "f3g1", "f6g8"]
+    data = get_default_book().explore(moves, chess.STARTING_FEN)
+    board = chess.Board()
+    for uci in moves:
+        board.push_uci(uci)
+    assert data["continuations"]
+    for item in data["continuations"]:
+        assert chess.Move.from_uci(item["uci"]) in board.legal_moves

@@ -143,9 +143,10 @@ class GameClock:
         if not self.running:
             return 0
         now = time.monotonic() if now is None else float(now)
-        elapsed = max(0, int((now - self.last_tick_monotonic) * 1000))
-        self.last_tick_monotonic = now
-        if elapsed:
+        delta_s = now - self.last_tick_monotonic
+        elapsed = max(0, int(delta_s * 1000 + 1e-9)) if delta_s > 0 else 0
+        if elapsed > 0:
+            self.last_tick_monotonic += elapsed / 1000.0
             self._deduct(self.active_color, elapsed)
         return elapsed
 
@@ -153,9 +154,11 @@ class GameClock:
         """Settle the mover's clock, award the increment and pass the turn."""
 
         now = time.monotonic() if now is None else float(now)
-        elapsed = max(0, int((now - self.last_tick_monotonic) * 1000))
+        delta_s = now - self.last_tick_monotonic
+        elapsed = max(0, int(delta_s * 1000 + 1e-9)) if delta_s > 0 else 0
         color = "black" if mover == "black" else "white"
-        self._deduct(color, elapsed)
+        if elapsed > 0:
+            self._deduct(color, elapsed)
         remaining = self.white_ms if color == "white" else self.black_ms
         # No increment for a move completed after the flag fell.
         if remaining > 0:

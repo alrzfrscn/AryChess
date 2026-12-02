@@ -333,7 +333,8 @@ class ChessMasterApi:
             self._archive_before_replacing()
             self._leave_room()
             self._session.reset()
-            self._sync_engine()
+            self._cleared_game_id = None
+            self._bind_session(self._session)
             return self._compose_state()
 
         return self._execute(operation)
@@ -1136,12 +1137,10 @@ class ChessMasterApi:
             if game_ids is not None:
                 if isinstance(game_ids, (str, bytes)) or not isinstance(game_ids, Sequence):
                     raise InvalidInputError("Archive export expects a list of game ids.")
-                rows = [self._store.get_game(str(game_id)) for game_id in game_ids]
-                rows = [
-                    row
-                    for row in rows
-                    if row and (row.get("client_id") or "local") == self._client_id
-                ]
+                rows = self._store.get_games_by_ids(
+                    [str(game_id) for game_id in game_ids],
+                    client_id=self._client_id,
+                )
             else:
                 rows, _ = self._store.list_games(
                     limit=500, offset=0, client_id=self._client_id
@@ -1271,7 +1270,7 @@ class ChessMasterApi:
         def operation() -> dict[str, Any]:
             session = self._session
             moves = session.move_ucis(session.view_ply)
-            return get_default_book().explore(moves, session.board.fen())
+            return get_default_book().explore(moves, session.start_fen)
 
         return self._execute(operation)
 

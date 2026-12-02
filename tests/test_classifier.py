@@ -214,3 +214,14 @@ def test_static_exchange_evaluation_and_sacrifice_metadata() -> None:
     assert sacrifice["undefended"] is True
     assert sacrifice["captured_value"] == 0
     assert sacrifice["piece_value"] == 9
+
+
+def test_already_hanging_defended_piece_does_not_pass_gate_two_on_unrelated_move() -> None:
+    # White rook on e4 is defended by pawn on d3, but already attacked by Black's knight on c5.
+    fen = "6k1/8/8/2n5/4R3/3P4/8/6K1 w - - 0 1"
+    board = chess.Board(fen)
+    assert static_exchange_evaluation(board, chess.E4, chess.BLACK) == 2
+    # Caller's board turn must never be mutated.
+    assert board.turn == chess.WHITE
+
+    assert find_sacrifice(board, chess.Move.from_uci("g1f1")) is None
