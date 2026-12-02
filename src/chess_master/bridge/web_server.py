@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import socket
 import sys
 import threading
 import time
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from chess_master.bridge.api import ChessMasterApi
+from chess_master.bridge.api import ChessMasterApi, is_public_web_env
 from chess_master.bridge.sessions import (
     SessionManager,
     is_valid_client_id,
@@ -39,8 +40,17 @@ __all__ = ["WebAppServer"]
 logger = logging.getLogger(__name__)
 
 _MAX_BODY_BYTES = 2 * 1024 * 1024
+_REQUEST_TIMEOUT = 15.0
 _EVENT_INTERVAL = 0.25
 _EVENT_HEARTBEAT = 15.0
+
+
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Invalid JSON constant: {token}")
+
+
+def _valid_public_client(raw: str) -> bool:
+    return is_valid_client_id(raw) and raw.lower() != "local"
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -55,8 +65,9 @@ class _ThreadingHTTPServer(ThreadingHTTPServer):
     request_queue_size = 128
 
     def handle_error(self, request, client_address) -> None:
-        # A page reload or closed tab aborts in-flight responses; that is not an error.
-        if isinstance(sys.exc_info()[1], ConnectionError):
+        # A page reload, closed tab, or slow-client timeout aborts in-flight
+        # responses; that is expected network churn rather than a server bug.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
             return
         super().handle_error(request, client_address)
 
@@ -73,6 +84,7 @@ class WebAppServer:
         port: int = 0,
         expose_api: bool = False,
         sessions: SessionManager | None = None,
+        public_web: bool | None = None,
     ) -> None:
         self.web_root = web_root.resolve()
         self.api = api
@@ -80,6 +92,18 @@ class WebAppServer:
         self._requested_port = port
         self.expose_api = expose_api
         self.sessions = sessions
+        if public_web is not None:
+            self.public_web = bool(public_web)
+        else:
+            self.public_web = (
+                bool(getattr(api, "public_web", False))
+                or (
+                    bool(getattr(sessions, "public_web", False))
+                    if sessions is not None
+                    else False
+                )
+                or is_public_web_env()
+            )
         self._owns_sessions = False
         self._sessions_lock = threading.Lock()
         self._closing = threading.Event()
@@ -138,22 +162,37 @@ class WebAppServer:
             httpd.server_close()
 
     # -- session routing -------------------------------------------------
-    def _api_for(self, session_header: str | None, client_header: str | None) -> ChessMasterApi:
+    def _api_for(
+        self,
+        session_header: str | None,
+        client_header: str | None,
+        *,
+        create: bool = True,
+    ) -> ChessMasterApi:
         """The session's API, or the default facade when no header was sent."""
 
         raw = (session_header or "").strip()
-        if not raw:
-            return self.api
-        if not is_valid_session_id(raw):
-            raise ValueError("Invalid session id.")
-        client = (client_header or "").strip()
-        client = client if is_valid_client_id(client) else None
+        client_raw = (client_header or "").strip()
+        if self.public_web:
+            if not is_valid_session_id(raw):
+                raise ValueError("Invalid session id.")
+            if client_raw and not _valid_public_client(client_raw):
+                raise ValueError("Invalid client id.")
+        else:
+            if not raw:
+                return self.api
+            if not is_valid_session_id(raw):
+                raise ValueError("Invalid session id.")
+
+        client = client_raw if is_valid_client_id(client_raw) else None
         if self.sessions is None:
             with self._sessions_lock:
                 if self.sessions is None:
-                    self.sessions = SessionManager(self.api)
+                    self.sessions = SessionManager(
+                        self.api, public_web=self.public_web
+                    )
                     self._owns_sessions = True
-        return self.sessions.api_for(raw, client)
+        return self.sessions.api_for(raw, client, create=create)
 
     # -- handler ---------------------------------------------------------
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
@@ -169,11 +208,20 @@ class WebAppServer:
 
         class Handler(BaseHTTPRequestHandler):
             server_version = "ChessMaster/0.1"
+            timeout = _REQUEST_TIMEOUT
+
+            def setup(self) -> None:
+                super().setup()
+                try:
+                    self.connection.settimeout(_REQUEST_TIMEOUT)
+                except OSError:
+                    pass
 
             def log_message(self, format: str, *args: object) -> None:  # noqa: A002
                 logger.debug("HTTP %s - %s", self.address_string(), format % args)
 
             def _deny(self, status: HTTPStatus, code: str, message: str) -> None:
+                self.close_connection = True
                 self._send_json(
                     status,
                     {
@@ -182,11 +230,30 @@ class WebAppServer:
                         "error": {"code": code, "message": message},
                     },
                 )
+                # Send TCP FIN on the write half so clients reading an early
+                # rejection on Windows do not race a socket RST.
+                try:
+                    self.connection.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
 
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urlparse(self.path)
                 if parsed.path == "/api/health":
-                    self._send_json(HTTPStatus.OK, api.get_api_info())
+                    if server.public_web:
+                        client_raw = (self.headers.get("X-Chess-Client") or "").strip()
+                        if client_raw and not _valid_public_client(client_raw):
+                            self._deny(
+                                HTTPStatus.BAD_REQUEST,
+                                "invalid_client",
+                                "A valid non-local X-Chess-Client header is required.",
+                            )
+                            return
+                        self._send_json(
+                            HTTPStatus.OK, {"ok": True, "status": "healthy"}
+                        )
+                    else:
+                        self._send_json(HTTPStatus.OK, api.get_api_info())
                     return
                 if parsed.path == "/api/events":
                     self._serve_events(parsed.query)
@@ -223,8 +290,10 @@ class WebAppServer:
                     return
                 origin = (self.headers.get("Origin") or "").strip()
                 host = self.headers.get("Host", "").strip().lower()
-                if origin and origin.lower() != "null" and host:
-                    if urlparse(origin).netloc.lower() != host:
+                if origin:
+                    if origin.lower() == "null" or (
+                        host and urlparse(origin).netloc.lower() != host
+                    ):
                         self._deny(
                             HTTPStatus.FORBIDDEN,
                             "forbidden_origin",
@@ -274,8 +343,11 @@ class WebAppServer:
                     return
 
                 try:
-                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
+                    payload = json.loads(
+                        self.rfile.read(length).decode("utf-8"),
+                        parse_constant=_reject_json_constant,
+                    )
+                except (UnicodeDecodeError, ValueError):
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
                         {
@@ -299,11 +371,28 @@ class WebAppServer:
                     )
                     return
 
+                session_header = self.headers.get("X-Chess-Session")
+                client_header = self.headers.get("X-Chess-Client")
+                if server.public_web:
+                    session_raw = (session_header or "").strip()
+                    client_raw = (client_header or "").strip()
+                    if not is_valid_session_id(session_raw):
+                        self._deny(
+                            HTTPStatus.BAD_REQUEST,
+                            "invalid_session",
+                            "Use a 1-64 character session token.",
+                        )
+                        return
+                    if not _valid_public_client(client_raw):
+                        self._deny(
+                            HTTPStatus.BAD_REQUEST,
+                            "invalid_client",
+                            "A valid non-local X-Chess-Client header is required.",
+                        )
+                        return
+
                 try:
-                    target = server._api_for(
-                        self.headers.get("X-Chess-Session"),
-                        self.headers.get("X-Chess-Client"),
-                    )
+                    target = server._api_for(session_header, client_header)
                 except ValueError:
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
@@ -346,8 +435,30 @@ class WebAppServer:
                 requested = (parse_qs(query).get("session") or [""])[0]
                 session_token = requested or self.headers.get("X-Chess-Session")
                 client_token = self.headers.get("X-Chess-Client")
+                if server.public_web:
+                    session_raw = (session_token or "").strip()
+                    client_raw = (client_token or "").strip()
+                    if not is_valid_session_id(session_raw):
+                        self._deny(
+                            HTTPStatus.BAD_REQUEST,
+                            "invalid_session",
+                            "Use a 1-64 character session token.",
+                        )
+                        return
+                    if client_raw and not _valid_public_client(client_raw):
+                        self._deny(
+                            HTTPStatus.BAD_REQUEST,
+                            "invalid_client",
+                            "A valid non-local X-Chess-Client header is required.",
+                        )
+                        return
                 try:
-                    target = server._api_for(session_token, client_token)
+                    target = server._api_for(
+                        session_token,
+                        client_token,
+                        create=not server.public_web
+                        or bool((client_token or "").strip()),
+                    )
                 except ValueError:
                     self._send_json(
                         HTTPStatus.BAD_REQUEST,
@@ -362,6 +473,12 @@ class WebAppServer:
                     )
                     return
 
+                # Clear the standard request socket timeout before streaming SSE.
+                try:
+                    self.connection.settimeout(None)
+                except OSError:
+                    pass
+
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
@@ -375,12 +492,17 @@ class WebAppServer:
                 last_sent = time.monotonic()
                 while not server._closing.is_set():
                     if session_token and getattr(target._engine, "detached", False):
-                        # The registry evicted this session; wake the new one
-                        # instead of streaming a detached coordinator forever.
-                        try:
-                            target = server._api_for(session_token, client_token)
-                        except ValueError:
-                            return
+                        # Tell the client this session was evicted instead of
+                        # re-creating it and triggering a cascading eviction storm.
+                        self._write_event(
+                            "session_expired",
+                            {
+                                "ok": False,
+                                "code": "session_expired",
+                                "reason": "evicted",
+                            },
+                        )
+                        return
                     snapshot = _state_fingerprint(target)
                     if snapshot != last:
                         last = snapshot
@@ -392,16 +514,19 @@ class WebAppServer:
                         try:
                             self.wfile.write(b": ping\n\n")
                             self.wfile.flush()
-                        except (BrokenPipeError, ConnectionError, OSError):
+                        except (BrokenPipeError, ConnectionError, TimeoutError, OSError):
                             return
                     server._closing.wait(_EVENT_INTERVAL)
 
             def _write_event(self, event: str, data: dict[str, Any]) -> bool:
-                body = f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                body = (
+                    f"event: {event}\n"
+                    f"data: {json.dumps(data, ensure_ascii=False, allow_nan=False)}\n\n"
+                )
                 try:
                     self.wfile.write(body.encode("utf-8"))
                     self.wfile.flush()
-                except (BrokenPipeError, ConnectionError, OSError):
+                except (BrokenPipeError, ConnectionError, TimeoutError, OSError):
                     return False
                 return True
 
@@ -440,7 +565,9 @@ class WebAppServer:
                 self.wfile.write(data)
 
             def _send_json(self, status: HTTPStatus, payload: object) -> None:
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                body = json.dumps(
+                    payload, ensure_ascii=False, allow_nan=False
+                ).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
@@ -448,6 +575,7 @@ class WebAppServer:
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 self.wfile.write(body)
+                self.wfile.flush()
 
         return Handler
 

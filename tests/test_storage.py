@@ -439,3 +439,134 @@ def test_export_archive_pgn_bulk_query_respects_client_id(tmp_path: Path) -> Non
         api_a._detach()
         api_b._detach()
         store.close()
+
+
+def test_api_responses_strip_client_id_and_conflict_returns_none(tmp_path: Path) -> None:
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(tmp_path / "ownership.db")
+    alice = ChessMasterApi(store=store, client_id="alice-secret")
+    bob = ChessMasterApi(store=store, client_id="bob-visitor")
+    try:
+        game = _fools_mate(alice, "Alice", "Rival")
+        saved = alice.save_current_game()["data"]
+        assert saved["saved"] is True
+        assert "client_id" not in saved["game"]
+
+        listed = alice.list_archived_games()["data"]
+        assert listed["total"] == 1
+        assert "client_id" not in listed["games"][0]
+
+        # Direct GameStore conflict returns None and never returns Alice's row.
+        conflict = store.upsert_game(
+            {"game_id": game["game_id"], "client_id": "bob-visitor", "pgn": "1. e4 *"}
+        )
+        assert conflict is None
+
+        # Visitor opening Alice's shared game and saving sees no client_id and doesn't overwrite.
+        bob.load_archived_game(game["game_id"])
+        bob_save = bob.save_current_game()["data"]
+        assert bob_save["saved"] is False
+        assert bob_save["game"] is None
+        row = store.get_game(game["game_id"])
+        assert row is not None
+        assert row["client_id"] == "alice-secret"
+    finally:
+        alice._detach()
+        bob._detach()
+        store.close()
+
+
+def test_quota_prunes_oldest_games_with_cascading_reviews(tmp_path: Path) -> None:
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(tmp_path / "quota.db", max_games_per_client=2)
+    try:
+        for idx, stamp in enumerate(
+            ("2026-01-01T00:00:01Z", "2026-01-01T00:00:02Z", "2026-01-01T00:00:03Z"),
+            start=1,
+        ):
+            gid = f"g{idx}"
+            row = store.upsert_game(
+                {
+                    "game_id": gid,
+                    "client_id": "client-a",
+                    "updated_at": stamp,
+                    "created_at": stamp,
+                    "pgn": "1. e4 *",
+                }
+            )
+            assert row is not None
+            store.save_review(
+                gid,
+                signature=f"sig-{idx}",
+                preset="fast",
+                schema_version=2,
+                report={"game_id": gid, "signature": f"sig-{idx}"},
+                client_id="client-a",
+            )
+
+        # Other client's games remain untouched by client-a's quota.
+        other = store.upsert_game(
+            {"game_id": "other-1", "client_id": "client-b", "pgn": "1. d4 *"}
+        )
+        assert other is not None
+
+        rows_a, total_a = store.list_games(client_id="client-a")
+        assert total_a == 2
+        assert [r["game_id"] for r in rows_a] == ["g3", "g2"]
+        assert store.get_game("g1") is None
+        assert store.get_review("g1") is None
+        assert store.get_review("g2") is not None
+        assert store.list_games(client_id="client-b")[1] == 1
+    finally:
+        store.close()
+
+
+def test_prune_old_games_and_clear_does_not_vacuum(tmp_path: Path, monkeypatch) -> None:
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(tmp_path / "retention.db")
+    api = ChessMasterApi(store=store, client_id="client-a")
+    try:
+        store.upsert_game(
+            {
+                "game_id": "stale-1",
+                "client_id": "client-a",
+                "updated_at": "2020-01-01T00:00:00Z",
+                "created_at": "2020-01-01T00:00:00Z",
+                "pgn": "1. e4 *",
+            }
+        )
+        store.save_review(
+            "stale-1",
+            signature="sig-stale",
+            preset="fast",
+            schema_version=2,
+            report={"game_id": "stale-1"},
+            client_id="client-a",
+        )
+        store.upsert_game(
+            {"game_id": "fresh-1", "client_id": "client-a", "pgn": "1. d4 *"}
+        )
+        removed = store.prune_old_games(max_age_days=60)
+        assert removed == 1
+        assert store.get_game("stale-1") is None
+        assert store.get_review("stale-1") is None
+        assert store.get_game("fresh-1") is not None
+
+        called = False
+
+        def fail_vacuum() -> None:
+            nonlocal called
+            called = True
+            raise AssertionError("clear_game_archive must not invoke vacuum")
+
+        monkeypatch.setattr(store, "vacuum", fail_vacuum)
+        cleared = api.clear_game_archive()["data"]
+        assert cleared["deleted"] == 1
+        assert called is False
+        assert not hasattr(api, "vacuum")
+    finally:
+        api._detach()
+        store.close()

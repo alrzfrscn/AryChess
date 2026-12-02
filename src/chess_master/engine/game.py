@@ -248,7 +248,8 @@ class GameSession:
         self._engine_bot_pace: str | None = None
         self.revision = 1
         self._view_ply = len(self._moves)
-        self._board = replay_board(self._start_fen, self._moves, self._view_ply)
+        self._end_board = replay_board(self._start_fen, self._moves, len(self._moves))
+        self._board = self._end_board.copy(stack=True)
 
     # ------------------------------------------------------------------
     # Constructors
@@ -591,17 +592,45 @@ class GameSession:
     def is_over(self) -> bool:
         return self.status()["state"] != "in_progress"
 
-    def status(self) -> dict[str, Any]:
-        """Board status with a clock forfeit taking precedence while running."""
+    def turn_at(self, ply: int) -> str:
+        """Side to move at ``ply`` without replaying the board."""
+
+        offset = int(ply) % 2
+        white_turn = (
+            self._root_board.turn == chess.WHITE
+            if offset == 0
+            else self._root_board.turn != chess.WHITE
+        )
+        return "white" if white_turn else "black"
+
+    def coerce_ply(self, value: Any) -> int:
+        return self._coerce_ply(value)
+
+    def status(self, viewed_board: chess.Board | None = None) -> dict[str, Any]:
+        """Main-line outcome with clock/player endings taking precedence."""
 
         self._sync_clock()
         if self._timeout is not None:
             return dict(self._timeout)
         status = position_status(
-            self._board,
+            self._end_board,
             resigned_by=self._resigned_by,
             draw_agreed=self._draw_agreed,
         )
+        target_board = (
+            viewed_board
+            if viewed_board is not None
+            else (self._board if self._view_ply != len(self._moves) else None)
+        )
+        if target_board is not None:
+            viewed_check = target_board.is_check()
+            viewed_square = None
+            if viewed_check:
+                king_square = target_board.king(target_board.turn)
+                if king_square is not None:
+                    viewed_square = chess.square_name(king_square)
+            status["check"] = viewed_check
+            status["check_square"] = viewed_square
         status["draw_offer_by"] = (
             self._draw_offer_by if status["state"] == "in_progress" else None
         )
@@ -610,7 +639,7 @@ class GameSession:
     def _sync_clock(self) -> None:
         if self._clock is None or self._timeout is not None or not self._clock.running:
             return
-        if position_status(self._board)["state"] != "in_progress":
+        if position_status(self._end_board)["state"] != "in_progress":
             self._clock.stop()
             return
         self._clock.tick()
@@ -623,7 +652,7 @@ class GameSession:
         if loser is None:
             return
         winner = _opposite(loser)
-        base = position_status(self._board)
+        base = position_status(self._end_board)
         self._clock.stop()
         self._timeout = {
             "state": "timeout",
@@ -706,6 +735,7 @@ class GameSession:
         )
         self._view_ply = len(self._moves)
         self._board = board
+        self._end_board = board.copy(stack=True)
         self.revision += 1
 
         if self._clock is not None and self._clock.running:
@@ -791,7 +821,7 @@ class GameSession:
 
     def _resolve_color(self, color: str | None) -> str:
         if color is None:
-            return "white" if self._board.turn == chess.WHITE else "black"
+            return "white" if self._end_board.turn == chess.WHITE else "black"
         text = str(color).strip().lower()
         if text not in ("white", "black"):
             raise InvalidInputError(
@@ -802,6 +832,7 @@ class GameSession:
 
     def reset(self) -> dict[str, Any]:
         self._board = self._root_board.copy()
+        self._end_board = self._root_board.copy()
         self._moves.clear()
         self._view_ply = 0
         self._game_id = uuid.uuid4().hex[:12]
@@ -895,15 +926,22 @@ class GameSession:
     # ------------------------------------------------------------------
     # Serialization
     # ------------------------------------------------------------------
-    def to_state(self) -> dict[str, Any]:
-        status = self.status()
+    def to_state(self, *, view_ply: int | None = None) -> dict[str, Any]:
+        if view_ply is None or view_ply == self._view_ply:
+            ply = self._view_ply
+            board = self._board
+        else:
+            ply = self._coerce_ply(view_ply)
+            board = replay_board(self._start_fen, self._moves, ply)
+
+        status = self.status(viewed_board=board)
         fallback_result = self._headers.get("Result", "*")
         result = result_from_status(status, fallback_result)
         status["result"] = result
 
         last_move = None
-        if self._view_ply > 0:
-            record = self._moves[self._view_ply - 1]
+        if ply > 0:
+            record = self._moves[ply - 1]
             last_move = {
                 "ply": record.ply,
                 "move_number": record.move_number,
@@ -914,7 +952,8 @@ class GameSession:
                 "to": record.to_square,
             }
 
-        material = material_summary(self._board, self._moves, self._view_ply)
+        material = material_summary(board, self._moves, ply)
+        turn = "white" if board.turn == chess.WHITE else "black"
 
         return {
             "schema_version": 1,
@@ -927,26 +966,26 @@ class GameSession:
             "mode_label": self._mode_label(),
             "source": self.source,
             "start_fen": self._start_fen,
-            "fen": self._board.fen(),
+            "fen": board.fen(),
             "headers": dict(self._headers),
             "event": self._headers.get("Event") or self._mode_label(),
             "players": {color: player.to_dict() for color, player in self._players.items()},
-            "turn": self.turn,
+            "turn": turn,
             "orientation": self._engine_player_color or "white",
-            "ply": self._view_ply,
+            "ply": ply,
             "total_plies": len(self._moves),
-            "move_number": self._board.fullmove_number,
-            "is_viewing_live": self._view_ply == len(self._moves),
-            "branch_available": self._view_ply < len(self._moves),
-            "can_prev": self._view_ply > 0,
-            "can_next": self._view_ply < len(self._moves),
+            "move_number": board.fullmove_number,
+            "is_viewing_live": ply == len(self._moves),
+            "branch_available": ply < len(self._moves),
+            "can_prev": ply > 0,
+            "can_next": ply < len(self._moves),
             "last_move": last_move,
             "moves": [record.to_dict() for record in self._moves],
             "status": status,
             "clocks": self._clock_payload(),
             "material": material,
             "engine": self._engine_payload(),
-            "evaluation": self._evaluation_placeholder(),
+            "evaluation": self._evaluation_placeholder(ply=ply, fen=board.fen()),
             "review": {
                 "available": False,
                 "status": "idle",
@@ -1004,7 +1043,7 @@ class GameSession:
             "winner": status["winner"],
             "total_plies": len(self._moves),
             "start_fen": self._start_fen,
-            "final_fen": self._board.fen(),
+            "final_fen": self._end_board.fen(),
             "pgn": self.export_pgn()["pgn"],
             "moves_json": json.dumps(
                 [record.to_dict() for record in self._moves], ensure_ascii=False
@@ -1046,7 +1085,9 @@ class GameSession:
             payload["bot"] = elo_profile(self._engine_bot_elo).to_dict()
         return payload
 
-    def _evaluation_placeholder(self) -> dict[str, Any]:
+    def _evaluation_placeholder(
+        self, *, ply: int | None = None, fen: str | None = None
+    ) -> dict[str, Any]:
         return {
             "available": False,
             "enabled": False,
@@ -1067,7 +1108,7 @@ class GameSession:
             "token": {
                 "game_id": self._game_id,
                 "revision": self.revision,
-                "ply": self._view_ply,
-                "fen": self._board.fen(),
+                "ply": self._view_ply if ply is None else ply,
+                "fen": self._board.fen() if fen is None else fen,
             },
         }

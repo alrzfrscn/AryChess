@@ -16,18 +16,37 @@ before it reaches the UI.
 from __future__ import annotations
 
 import logging
+import os
 import threading
+import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from chess_master import __version__
+from chess_master.analysis.metrics import CLASSIFICATION_KEYS, player_metrics
 from chess_master.analysis.openings import get_default_book
 from chess_master.analysis.review import (
     CONFIRM_DEPTH_CAP,
+    MAX_CONFIRM_ROUNDS,
+    REVIEW_MULTIPV,
     REVIEW_PRESETS,
+    REVIEW_SCHEMA_VERSION,
+    ReviewCancelled,
     ReviewRequest,
+    _PositionEval,
+    _apply_evals,
+    _base_record,
+    _book_record,
+    _chart_payload,
+    _classify_record,
+    _detect_opening,
+    _key_moments,
+    _replay,
+    _store_eval,
+    _terminal_result,
+    _win_sequence,
     confirm_positions,
     review_plan,
     run_game_review,
@@ -37,7 +56,12 @@ from chess_master.analysis.winprob import model_info
 from chess_master.bridge.rooms import Room, RoomManager
 from chess_master.engine.clock import TIME_CONTROL_PRESETS
 from chess_master.engine.coordinator import EngineCoordinator
-from chess_master.engine.errors import ChessMasterError, InvalidInputError, InvalidModeError
+from chess_master.engine.errors import (
+    ChessMasterError,
+    GameOverError,
+    InvalidInputError,
+    InvalidModeError,
+)
 from chess_master.engine.game import (
     DEFAULT_BOT_ELO,
     MAX_BOT_ELO,
@@ -46,6 +70,7 @@ from chess_master.engine.game import (
     GameSession,
 )
 from chess_master.engine.stockfish import (
+    AnalysisCache,
     DEFAULT_DEPTH,
     DEFAULT_MULTIPV,
     ELO_PRESETS,
@@ -55,16 +80,104 @@ from chess_master.models.drills import drills_payload, get_drill
 from chess_master.models.samples import samples_payload
 from chess_master.storage.db import GameStore
 
-__all__ = ["ChessMasterApi"]
+__all__ = [
+    "ChessMasterApi",
+    "DEFAULT_PUBLIC_MAX_GAMES",
+    "MAX_REVIEW_PLIES",
+    "is_public_web_env",
+]
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_PUBLIC_MAX_GAMES = 100
+MAX_REVIEW_PLIES = 400
 _ANALYSIS_DEFAULTS = {
     "enabled": True,
     "arrows": False,
     "depth": DEFAULT_DEPTH,
     "multipv": DEFAULT_MULTIPV,
 }
+
+
+def is_public_web_env() -> bool:
+    """Return True when ``CHESS_MASTER_PUBLIC`` enables public-web hardening."""
+
+    return os.environ.get("CHESS_MASTER_PUBLIC", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def _strip_client_id(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    if record is None:
+        return None
+    return {key: value for key, value in record.items() if key != "client_id"}
+
+
+class _DisabledEngineWorker:
+    """No-op worker substitute when server-side Stockfish is disabled."""
+
+    available = False
+    path = None
+    name = "Stockfish"
+    version = None
+
+    def __init__(self) -> None:
+        self.cache = AnalysisCache(max_entries=16)
+
+    def set_listener(self, owner: str, listener: Any) -> None:
+        pass
+
+    def release_owner(self, owner: str) -> None:
+        pass
+
+    def set_callbacks(self, **kwargs: Any) -> None:
+        pass
+
+    def set_active_token(self, token: Any, owner: str = "local") -> None:
+        pass
+
+    def ensure_started(self) -> bool:
+        return False
+
+    def stop(self, timeout: float = 0.0) -> None:
+        pass
+
+    def cancel_review(self, owner: str = "local") -> None:
+        pass
+
+    def review_run_id(self, owner: str = "local") -> int | None:
+        return None
+
+    def submit_analysis(self, *args: Any, **kwargs: Any) -> str:
+        return "unavailable"
+
+    def submit_bot(self, *args: Any, **kwargs: Any) -> str:
+        return "unavailable"
+
+    def submit_review(self, *args: Any, **kwargs: Any) -> str:
+        return "unavailable"
+
+    def configure_path(self, path: Any) -> dict[str, Any]:
+        return self.status_payload()
+
+    def status_payload(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "version": self.version,
+            "source": "disabled",
+            "available": False,
+            "status": "disabled",
+            "status_label": "Browser engine mode",
+            "message": "Server-side Stockfish is disabled in public web mode. Use browser WASM.",
+            "last_error": None,
+            "threads": 0,
+            "hash_mb": 0,
+            "jobs": {"queued": 0, "running": None},
+            "cache": self.cache.stats(),
+        }
 
 
 class ChessMasterApi:
@@ -82,23 +195,46 @@ class ChessMasterApi:
         client_id: str = "local",
         session_id: str | None = None,
         rooms: RoomManager | None = None,
+        public_web: bool | None = None,
+        max_games_per_client: int | None = None,
     ) -> None:
         self._lock = threading.RLock()
+        self._public_web = is_public_web_env() if public_web is None else bool(public_web)
+        if max_games_per_client is not None:
+            self._max_games_per_client: int | None = max(1, int(max_games_per_client))
+        elif self._public_web:
+            self._max_games_per_client = DEFAULT_PUBLIC_MAX_GAMES
+        else:
+            self._max_games_per_client = None
         self._session = GameSession.new_game("pass_play")
         self._analysis_options = dict(_ANALYSIS_DEFAULTS)
         self._polling_started = False
-        self._engine = EngineCoordinator(path=engine_path, worker=worker)
+        if self._public_web:
+            # Public web mode never runs or discovers a native server engine.
+            self._engine = EngineCoordinator(worker=_DisabledEngineWorker())
+        else:
+            self._engine = EngineCoordinator(path=engine_path, worker=worker)
         self._engine.bind(self._session)
         # A pooled web session shares the process-wide archive with every other session.
         self._owns_store = store is None
-        self._store = store if store is not None else GameStore(db_path)
+        self._store = (
+            store
+            if store is not None
+            else GameStore(db_path, max_games_per_client=self._max_games_per_client)
+        )
         self._client_id = str(client_id or "local")
         self._session_id = str(session_id) if session_id else None
         self._rooms = rooms if rooms is not None else RoomManager()
         self._room_id: str | None = None
+        self._room_view_ply: int | None = None
+        self._room_view_game_id: str | None = None
         self._saved_reviews: set[str] = set()
         self._saved_terminals: set[tuple[str, int, str]] = set()
         self._cleared_game_id: str | None = None
+
+    @property
+    def public_web(self) -> bool:
+        return self._public_web
 
     @property
     def store(self) -> GameStore:
@@ -173,41 +309,102 @@ class ChessMasterApi:
 
     def _leave_room(self) -> None:
         self._room_id = None
+        self._room_view_ply = None
+        self._room_view_game_id = None
+
+    def _effective_room_view_ply(self, room: Room | None) -> int | None:
+        """Per-tab ply cursor when browsing a finished room; never shared across tabs."""
+
+        if (
+            room is None
+            or room.status != "finished"
+            or self._room_view_ply is None
+            or self._room_view_game_id != room.session.game_id
+        ):
+            self._room_view_ply = None
+            self._room_view_game_id = None
+            return None
+        if self._room_view_ply < 0 or self._room_view_ply > room.session.total_plies:
+            self._room_view_ply = None
+            self._room_view_game_id = None
+            return None
+        return self._room_view_ply
+
+    def _db_info(self) -> dict[str, Any]:
+        info = self._store.db_info()
+        if self._public_web:
+            return {"size_bytes": info.get("size_bytes", 0)}
+        return info
+
+    def _sanitize_engine_payload(self, engine_payload: Mapping[str, Any]) -> dict[str, Any]:
+        payload = dict(engine_payload)
+        if self._public_web:
+            for hidden_key in ("path", "candidates", "requested", "error"):
+                payload.pop(hidden_key, None)
+            payload["available"] = False
+            payload["configurable"] = False
+            payload["status"] = "disabled"
+            payload["source"] = "disabled"
+            payload["last_error"] = None
+            payload["message"] = (
+                "Server-side Stockfish is disabled in public web mode. Use browser WASM."
+            )
+            payload["note"] = (
+                "Server-side Stockfish is disabled in public web mode. Use browser WASM."
+            )
+        return payload
 
     # -- engine orchestration -------------------------------------------
     def _sync_engine(self) -> None:
         fair_play = self._fair_play()
         wants_analysis = bool(
-            self._polling_started
+            not self._public_web
+            and self._polling_started
             and (self._analysis_options["enabled"] or self._analysis_options["arrows"])
             and not fair_play
         )
         self._engine.sync(
             self._session,
             analysis_enabled=wants_analysis,
-            arrows=bool(self._analysis_options["arrows"]) and not fair_play,
+            arrows=bool(not self._public_web and self._analysis_options["arrows"] and not fair_play),
             depth=int(self._analysis_options["depth"]),
             multipv=int(self._analysis_options["multipv"]),
         )
 
     def _compose_state(self) -> dict[str, Any]:
         fair_play = self._fair_play()
-        state = self._session.to_state()
-        state["engine"] = self._engine.engine_payload(self._session)
+        room = self._room()
+        view_ply = self._effective_room_view_ply(room)
+        state = self._session.to_state(view_ply=view_ply)
+        state["engine"] = self._sanitize_engine_payload(
+            self._engine.engine_payload(self._session)
+        )
         state["engine"]["analysis"] = dict(self._analysis_options)
         state["engine"]["analysis"]["enabled"] = bool(
-            self._polling_started
+            not self._public_web
+            and self._polling_started
             and (self._analysis_options["enabled"] or self._analysis_options["arrows"])
             and not fair_play
         )
-        state["evaluation"] = self._engine.evaluation(self._session)
-        state["evaluation"]["bars"] = bool(self._analysis_options["enabled"]) and not fair_play
-        state["evaluation"]["arrows"] = bool(self._analysis_options["arrows"]) and not fair_play
-        if fair_play:
+        evaluation = self._engine.evaluation(self._session)
+        if view_ply is not None and view_ply != self._session.view_ply:
+            evaluation["token"] = {
+                "game_id": self._session.game_id,
+                "revision": self._session.revision,
+                "ply": view_ply,
+                "fen": state["fen"],
+            }
+        state["evaluation"] = evaluation
+        state["evaluation"]["bars"] = bool(
+            not self._public_web and self._analysis_options["enabled"] and not fair_play
+        )
+        state["evaluation"]["arrows"] = bool(
+            not self._public_web and self._analysis_options["arrows"] and not fair_play
+        )
+        if fair_play or self._public_web:
             state["evaluation"]["enabled"] = False
             state["evaluation"]["arrows"] = False
         state["review"] = self._engine.game_review()
-        room = self._room()
         state["room"] = (
             room.to_state(self._client_id, self._session_id) if room is not None else None
         )
@@ -222,7 +419,7 @@ class ChessMasterApi:
         if session.game_id != previous_game_id:
             self._cleared_game_id = None
         self._engine.bind(session)
-        if session.mode == "stockfish" and self._engine.worker.available:
+        if not self._public_web and session.mode == "stockfish" and self._engine.worker.available:
             self._engine.worker.ensure_started()
         self._sync_engine()
 
@@ -234,7 +431,8 @@ class ChessMasterApi:
         if not force and session.total_plies < 2:
             return None
         return self._store.upsert_game(
-            {**session.to_archive(), "client_id": self._client_id}
+            {**session.to_archive(), "client_id": self._client_id},
+            max_games_per_client=self._max_games_per_client,
         )
 
     def _archive_before_replacing(self) -> None:
@@ -303,7 +501,8 @@ class ChessMasterApi:
                 "blunder_count": int(counts.get("blunder") or 0),
                 "review_preset": report.get("preset"),
                 "review_signature": str(signature),
-            }
+            },
+            max_games_per_client=self._max_games_per_client,
         )
         self._saved_reviews.add(str(signature))
 
@@ -416,6 +615,8 @@ class ChessMasterApi:
                 self._client_id, options, session_id=self._session_id
             )
             self._room_id = room.room_id
+            self._room_view_ply = None
+            self._room_view_game_id = None
             with self._rooms.lock:
                 self._bind_session(room.session)
                 return self._compose_state()
@@ -431,6 +632,8 @@ class ChessMasterApi:
             )
             if room.room_id != self._room_id:
                 self._archive_before_replacing()
+                self._room_view_ply = None
+                self._room_view_game_id = None
             self._room_id = room.room_id
             with self._rooms.lock:
                 self._bind_session(room.session)
@@ -445,6 +648,8 @@ class ChessMasterApi:
             room = self._require_room()
             self._archive_current(force=True)
             self._rooms.rematch(room, self._client_id, self._session_id)
+            self._room_view_ply = None
+            self._room_view_game_id = None
             self._bind_session(room.session)
             return self._compose_state()
 
@@ -483,9 +688,13 @@ class ChessMasterApi:
                     details={"action": action},
                 )
             choice = action.strip().lower()
-            seat = self._seat()
-            if self._room() is not None and seat is None:
-                raise InvalidInputError("Spectators cannot offer or answer a draw.")
+            room = self._room()
+            seat = self._seat(room)
+            if room is not None:
+                if room.status == "waiting":
+                    raise InvalidInputError("The game has not started yet.")
+                if seat is None:
+                    raise InvalidInputError("Spectators cannot offer or answer a draw.")
             if choice == "offer":
                 self._session.offer_draw(seat)
             else:
@@ -508,6 +717,12 @@ class ChessMasterApi:
                 seat = self._seat(room)
                 if seat is None:
                     raise InvalidInputError("Spectators cannot move pieces.")
+                if room.status == "finished":
+                    status = self._session.status()
+                    raise GameOverError(
+                        "The game is already over in this position.",
+                        details={"state": status["state"], "reason": status["reason"]},
+                    )
                 if seat != self._session.turn:
                     raise InvalidInputError("It is not your turn.")
             self._session.make_move(move)
@@ -529,6 +744,14 @@ class ChessMasterApi:
                 raise InvalidInputError(
                     "Step through the game after it finishes; the live room is fair play only.",
                 )
+            room = self._room()
+            if room is not None:
+                # Each viewer tracks its own post-game cursor so players and
+                # spectators can step independently without mutating room.session.
+                index = room.session.coerce_ply(ply_index)
+                self._room_view_ply = index
+                self._room_view_game_id = room.session.game_id
+                return self._compose_state()
             self._session.navigate_ply(ply_index)
             self._sync_engine()
             return self._compose_state()
@@ -547,16 +770,19 @@ class ChessMasterApi:
             session = self._session
             status = session.status()
             room = self._room()
+            view_ply = self._effective_room_view_ply(room)
+            effective_ply = view_ply if view_ply is not None else session.view_ply
+            effective_turn = session.turn_at(effective_ply)
             seat = room.seat_for(self._client_id, self._session_id) if room else None
             engine = self._engine.fingerprint_info()
             return {
                 "ok": True,
                 "game_id": session.game_id,
                 "revision": session.revision,
-                "ply": session.view_ply,
+                "ply": effective_ply,
                 "total_plies": session.total_plies,
                 "status": status.get("state"),
-                "turn": session.turn,
+                "turn": effective_turn,
                 "draw_offer_by": status.get("draw_offer_by"),
                 "room_id": room.room_id if room else None,
                 "room_status": room.status if room else None,
@@ -567,7 +793,7 @@ class ChessMasterApi:
                     room is not None and room.status == "finished" and seat is not None
                 ),
                 "thinking": bool(engine.get("thinking")),
-                "engine_status": engine.get("status"),
+                "engine_status": "disabled" if self._public_web else engine.get("status"),
                 "evaluation_updated_at": engine.get("evaluation_updated_at"),
                 "depth": engine.get("depth"),
                 "score_text": engine.get("score_text"),
@@ -601,7 +827,7 @@ class ChessMasterApi:
         def operation() -> dict[str, Any]:
             self._polling_started = True
             moved: str | None = None
-            if self._session.mode == "stockfish":
+            if not self._public_web and self._session.mode == "stockfish":
                 pending = self._engine.take_pending_bot(self._session)
                 if pending:
                     try:
@@ -678,6 +904,10 @@ class ChessMasterApi:
         """Use a custom Stockfish binary (``None`` or ``""`` auto-detects)."""
 
         def operation() -> dict[str, Any]:
+            if self._public_web:
+                raise InvalidInputError(
+                    "Server engine configuration is disabled in public web mode."
+                )
             if path is not None and not isinstance(path, str):
                 raise InvalidInputError("The engine path must be text.")
             text = (path or "").strip().strip('"')
@@ -750,6 +980,11 @@ class ChessMasterApi:
             raise InvalidInputError(
                 "Play or import at least one move before running a review."
             )
+        if session.total_plies > MAX_REVIEW_PLIES:
+            raise InvalidInputError(
+                f"Game Review supports up to {MAX_REVIEW_PLIES} half-moves (plies).",
+                details={"total_plies": session.total_plies, "max_plies": MAX_REVIEW_PLIES},
+            )
 
         state = session.to_state()
         players = state.get("players") or {}
@@ -779,11 +1014,23 @@ class ChessMasterApi:
     @staticmethod
     def _client_evals(
         request: ReviewRequest, payload: Mapping[str, Any] | None
-    ) -> dict[str, Any]:
+    ) -> dict[int, Any]:
         try:
             return search_results_from_payload(request, payload)
         except ValueError as exc:
             raise InvalidInputError(str(exc)) from exc
+
+    @staticmethod
+    def _check_expected_signature(
+        request: ReviewRequest, options: Mapping[str, Any] | None
+    ) -> None:
+        if not options:
+            return
+        expected = options.get("expected_signature")
+        if expected is None:
+            return
+        if not isinstance(expected, str) or expected.strip() != request.signature:
+            raise InvalidInputError("The game changed while the review was running.")
 
     def prepare_client_review(
         self,
@@ -808,6 +1055,7 @@ class ChessMasterApi:
 
         def operation() -> dict[str, Any]:
             request = self._client_review_request(preset, options)
+            self._check_expected_signature(request, options)
             evals = self._client_evals(request, evals_payload)
             plan = review_plan(request, opening_book=get_default_book())
             missing = [
@@ -845,9 +1093,11 @@ class ChessMasterApi:
 
         def operation() -> dict[str, Any]:
             request = self._client_review_request(preset, options)
+            self._check_expected_signature(request, options)
             evals = self._client_evals(request, evals_payload)
             incoming = options or {}
-            plan = review_plan(request, opening_book=get_default_book())
+            book = get_default_book()
+            plan = review_plan(request, opening_book=book)
             missing = [
                 index
                 for index in plan["needed_positions"]
@@ -859,7 +1109,7 @@ class ChessMasterApi:
                     details={"missing_positions": missing},
                 )
 
-            confirm_evals: dict[str, Any] = {}
+            confirm_evals: dict[int, Any] = {}
             if request.confirm_depth > request.base_depth:
                 try:
                     confirm_evals = search_results_from_payload(
@@ -867,39 +1117,9 @@ class ChessMasterApi:
                     )
                 except ValueError as exc:
                     raise InvalidInputError(str(exc)) from exc
-            merged = {**evals, **confirm_evals}
-            _depth, wanted = (
-                confirm_positions(request, merged, opening_book=get_default_book())
-                if merged
-                else (request.confirm_depth, [])
-            )
-            # Only run Pass 2 when every candidate it would inspect has a
-            # deeper evaluation; otherwise the report stays honestly unconfirmed.
-            confirmed = bool(confirm_evals) and all(
-                index in confirm_evals for index in wanted
-            )
 
-            queues: dict[tuple[str, int], list[int]] = {}
-            for index, fen in enumerate(plan["fens"]):
-                for depth in {request.base_depth, request.confirm_depth}:
-                    queues.setdefault((fen, depth), []).append(index)
-
-            def search(board: Any, depth: int, multipv: int) -> Any:
-                pending = queues.get((board.fen(), int(depth)))
-                if not pending:
-                    return None
-                index = pending.pop(0)
-                if int(depth) == request.confirm_depth:
-                    return confirm_evals.get(index) or evals.get(index)
-                return evals.get(index)
-
-            report = run_game_review(
-                request,
-                search,
-                opening_book=get_default_book(),
-                engine_name="Stockfish Lite (WASM)",
-                engine_version="19-lite-single",
-                confirm=confirmed,
+            report, confirmed = _grade_client_review(
+                request, evals, confirm_evals, book
             )
             # Browser searches are self-reported: label them so the archive and
             # API payloads never claim the server engine read those positions.
@@ -930,6 +1150,11 @@ class ChessMasterApi:
         """
 
         def operation() -> dict[str, Any]:
+            if self._public_web:
+                raise InvalidInputError(
+                    "Server-side game review is disabled in public web mode. "
+                    "Use browser WASM review (prepare_client_review / complete_client_review)."
+                )
             if self._fair_play():
                 raise InvalidInputError(
                     "Game Review unlocks when the online game is over.",
@@ -961,6 +1186,11 @@ class ChessMasterApi:
             if self._session.total_plies <= 0:
                 raise InvalidInputError(
                     "Play or import at least one move before running a review."
+                )
+            if self._session.total_plies > MAX_REVIEW_PLIES:
+                raise InvalidInputError(
+                    f"Game Review supports up to {MAX_REVIEW_PLIES} half-moves (plies).",
+                    details={"total_plies": self._session.total_plies, "max_plies": MAX_REVIEW_PLIES},
                 )
             review = self._engine.start_game_review(
                 self._session,
@@ -1006,10 +1236,16 @@ class ChessMasterApi:
         def operation() -> dict[str, Any]:
             self._cleared_game_id = None
             record = self._archive_current(force=True)
+            if record is None:
+                return {
+                    "saved": False,
+                    "game": None,
+                    "db_info": self._db_info(),
+                }
             return {
-                "saved": record is not None,
-                "game": record,
-                "db_info": self._store.db_info(),
+                "saved": True,
+                "game": _strip_client_id(record),
+                "db_info": self._db_info(),
             }
 
         return self._execute(operation)
@@ -1045,11 +1281,11 @@ class ChessMasterApi:
                 client_id=self._client_id,
             )
             return {
-                "games": games,
+                "games": [_strip_client_id(game) for game in games],
                 "total": total,
                 "stats": self._store.stats(client_id=self._client_id),
                 "trend": self._store.history_trend(client_id=self._client_id),
-                "db_info": self._store.db_info(),
+                "db_info": self._db_info(),
             }
 
         return self._execute(operation)
@@ -1069,6 +1305,7 @@ class ChessMasterApi:
             saved_review = self._store.get_review(game_id.strip())
             session = GameSession.from_archive(record, saved_review)
             self._archive_before_replacing()
+            self._leave_room()
             self._bind_session(session)
             restored = False
             if saved_review and isinstance(saved_review.get("report"), Mapping):
@@ -1094,13 +1331,13 @@ class ChessMasterApi:
             return {
                 "deleted": deleted,
                 "game_id": game_id.strip(),
-                "db_info": self._store.db_info(),
+                "db_info": self._db_info(),
             }
 
         return self._execute(operation)
 
     def clear_game_archive(self) -> dict[str, Any]:
-        """Delete every archived game and review, then vacuum the database."""
+        """Delete every archived game and review for this client."""
 
         def operation() -> dict[str, Any]:
             deleted = self._store.clear(client_id=self._client_id)
@@ -1125,7 +1362,7 @@ class ChessMasterApi:
             return {
                 "deleted": deleted,
                 "stats": self._store.stats(client_id=self._client_id),
-                "db_info": self._store.db_info(),
+                "db_info": self._db_info(),
             }
 
         return self._execute(operation)
@@ -1214,7 +1451,9 @@ class ChessMasterApi:
                     "live_evaluation": True,
                     "best_move_arrows": True,
                     "multi_pv": True,
-                    "engine_path_config": True,
+                    "public_web": self._public_web,
+                    "engine_path_config": not self._public_web,
+                    "server_engine": not self._public_web,
                     "game_review": True,
                     "client_review": True,
                     "client_wasm": True,
@@ -1235,9 +1474,11 @@ class ChessMasterApi:
                     "draw_offers": True,
                     "rematch": True,
                 },
-                "archive": {"db_info": self._store.db_info()},
+                "archive": {"db_info": self._db_info()},
                 "analysis": model_info(),
-                "engine": self._engine.engine_payload(self._session),
+                "engine": self._sanitize_engine_payload(
+                    self._engine.engine_payload(self._session)
+                ),
                 "analysis_options": dict(self._analysis_options),
                 "elo": {
                     "min": MIN_BOT_ELO,
@@ -1269,7 +1510,9 @@ class ChessMasterApi:
 
         def operation() -> dict[str, Any]:
             session = self._session
-            moves = session.move_ucis(session.view_ply)
+            view_ply = self._effective_room_view_ply(self._room())
+            ply = view_ply if view_ply is not None else session.view_ply
+            moves = session.move_ucis(ply)
             return get_default_book().explore(moves, session.start_fen)
 
         return self._execute(operation)
@@ -1310,3 +1553,274 @@ class ChessMasterApi:
         """Release a pooled web session; the shared worker and archive stay alive."""
 
         self._engine.detach()
+
+
+def _grade_client_review(
+    request: ReviewRequest,
+    evals: Mapping[int, Any],
+    confirm_evals: Mapping[int, Any],
+    book: Any,
+) -> tuple[dict[str, Any], bool]:
+    """Run Pass 1 + Pass 2 for browser-supplied evaluations without Pass-1 fallback."""
+
+    plan = review_plan(request, opening_book=book)
+
+    def strict_search(board: Any, depth: int, multipv: int) -> Any:
+        index = len(board.move_stack)
+        if index < 0 or index >= len(plan["fens"]) or board.fen() != plan["fens"][index]:
+            return None
+        if int(depth) == request.confirm_depth and request.confirm_depth > request.base_depth:
+            # Never substitute shallow Pass-1 evals when Pass 2 asks for confirm_depth.
+            return confirm_evals.get(index)
+        return evals.get(index)
+
+    if not confirm_evals or request.confirm_depth <= request.base_depth:
+        report = run_game_review(
+            request,
+            strict_search,
+            opening_book=book,
+            engine_name="Stockfish Lite (WASM)",
+            engine_version="19-lite-single",
+            confirm=False,
+        )
+        return report, False
+
+    try:
+        report = run_game_review(
+            request,
+            strict_search,
+            opening_book=book,
+            engine_name="Stockfish Lite (WASM)",
+            engine_version="19-lite-single",
+            confirm=True,
+        )
+        terminal_indices = set(plan["terminal_positions"])
+        unconfirmed_candidate = any(
+            move.get("classification") in {"brilliant", "great"}
+            and not move.get("is_book")
+            and (
+                (
+                    (int(move["ply"]) - 1) not in terminal_indices
+                    and (int(move["ply"]) - 1) not in confirm_evals
+                )
+                or (
+                    int(move["ply"]) not in terminal_indices
+                    and int(move["ply"]) not in confirm_evals
+                )
+            )
+            for move in report.get("moves", [])
+        )
+        if unconfirmed_candidate:
+            return _grade_partial_client_review(request, evals, confirm_evals, book)
+        return report, True
+    except ReviewCancelled:
+        return _grade_partial_client_review(request, evals, confirm_evals, book)
+
+
+def _grade_partial_client_review(
+    request: ReviewRequest,
+    evals: Mapping[int, Any],
+    confirm_evals: Mapping[int, Any],
+    opening_book: Any,
+) -> tuple[dict[str, Any], bool]:
+    """Confirm every Pass-2 position present in ``confirm_evals`` and leave gaps unconfirmed."""
+
+    started = time.perf_counter()
+    started_at = (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+    boards = _replay(request)
+    total_plies = len(request.moves)
+    opening, last_book_ply = _detect_opening(request, opening_book)
+    graded_plies = [ply for ply in range(1, total_plies + 1) if ply > last_book_ply]
+    needed_positions = (
+        list(range(last_book_ply, total_plies + 1)) if graded_plies else []
+    )
+
+    eval_store: dict[int, _PositionEval] = {}
+    confirmed_positions: set[int] = set()
+    searches = 0
+    cache_hits = 0
+    search_time_ms = 0
+    terminal_positions = 0
+
+    for index in needed_positions:
+        terminal = _terminal_result(boards[index])
+        if terminal is not None:
+            terminal_positions += 1
+            _store_eval(eval_store, index, terminal)
+            continue
+        result = evals.get(index)
+        if result is None:
+            raise InvalidInputError(
+                "Some positions were not searched by the browser engine.",
+                details={"missing_positions": [index]},
+            )
+        searches += 1
+        search_time_ms += max(0, int(result.time_ms))
+        if result.cached:
+            cache_hits += 1
+        _store_eval(eval_store, index, result)
+
+    records = [
+        _base_record(ply, boards, request, opening, last_book_ply)
+        for ply in range(1, total_plies + 1)
+    ]
+
+    def reclassify() -> None:
+        for idx, record in enumerate(records):
+            if record["is_book"]:
+                _book_record(record)
+                continue
+            _apply_evals(record, boards, eval_store)
+            ply_num = int(record["ply"])
+            prev_rec = records[idx - 1] if idx > 0 else None
+            prev2_rec = records[idx - 2] if idx > 1 else None
+            # A move is Pass-2 confirmed only when both endpoints were confirmed.
+            is_confirmed = ((ply_num - 1) in confirmed_positions) and (
+                ply_num in confirmed_positions
+            )
+            _classify_record(
+                record,
+                boards,
+                eval_store,
+                prev_rec,
+                prev2_rec,
+                confirm_position=is_confirmed,
+            )
+
+    reclassify()
+
+    for _round in range(MAX_CONFIRM_ROUNDS):
+        pending = [
+            record
+            for record in records
+            if record.get("needs_confirmation") and not record.get("is_book")
+        ]
+        if not pending:
+            break
+        wanted: set[int] = set()
+        for record in pending:
+            ply_num = int(record["ply"])
+            wanted.add(ply_num - 1)
+            wanted.add(ply_num)
+        wanted -= confirmed_positions
+        wanted = {
+            index
+            for index in wanted
+            if 0 <= index <= total_plies
+            and (_terminal_result(boards[index]) is not None or index in confirm_evals)
+        }
+        if not wanted:
+            break
+        for index in sorted(wanted):
+            terminal = _terminal_result(boards[index])
+            if terminal is not None:
+                terminal_positions += 1
+                _store_eval(eval_store, index, terminal, confirmed=True)
+                confirmed_positions.add(index)
+                continue
+            result = confirm_evals[index]
+            searches += 1
+            search_time_ms += max(0, int(result.time_ms))
+            if result.cached:
+                cache_hits += 1
+            _store_eval(eval_store, index, result, confirmed=True)
+            confirmed_positions.add(index)
+        reclassify()
+
+    for record in records:
+        if record.get("needs_confirmation"):
+            record["confirmed"] = False
+
+    win_probs_white = _win_sequence(request, total_plies, eval_store)
+    white = player_metrics(
+        "white", records, win_probs_white, baseline_elo=request.baseline_white
+    )
+    black = player_metrics(
+        "black", records, win_probs_white, baseline_elo=request.baseline_black
+    )
+    elapsed_ms = int(max(0.0, time.perf_counter() - started) * 1000)
+    counts = {key: 0 for key in CLASSIFICATION_KEYS}
+    for record in records:
+        key = record.get("classification")
+        if key in counts:
+            counts[key] += 1
+    total_steps = max(1, len(needed_positions) + len(confirmed_positions))
+
+    report: dict[str, Any] = {
+        "available": True,
+        "schema_version": REVIEW_SCHEMA_VERSION,
+        "phase": 4,
+        "status": "complete",
+        "game_id": request.game_id,
+        "signature": request.signature,
+        "preset": request.preset,
+        "preset_label": REVIEW_PRESETS[request.preset]["label"],
+        "engine": {
+            "name": "Stockfish Lite (WASM)",
+            "version": "19-lite-single",
+            "depth": request.base_depth,
+            "confirm_depth": request.confirm_depth,
+            "multipv": REVIEW_MULTIPV,
+        },
+        "model": model_info(),
+        "players": {"white": request.white_name, "black": request.black_name},
+        "result": request.result,
+        "opening": opening.to_dict(),
+        "totals": {
+            "plies": total_plies,
+            "book_moves": sum(1 for record in records if record["is_book"]),
+            "forced_moves": sum(1 for record in records if record["is_forced"]),
+            "graded_moves": sum(1 for record in records if not record["is_book"]),
+            "searched_positions": len(needed_positions),
+            "confirmed_positions": len(confirmed_positions),
+            "counts": counts,
+        },
+        "summary": {
+            "white": white,
+            "black": black,
+            "accuracy": {"white": white["accuracy"], "black": black["accuracy"]},
+            "acpl": {"white": white["acpl"], "black": black["acpl"]},
+            "acpl_trimmed": {
+                "white": white["acpl_trimmed"],
+                "black": black["acpl_trimmed"],
+            },
+            "estimated_elo": {
+                "white": white["estimated_elo"]["elo"],
+                "black": black["estimated_elo"]["elo"],
+            },
+            "counts": counts,
+        },
+        "eval_chart": _chart_payload(request, records, win_probs_white, eval_store),
+        "key_moments": _key_moments(records),
+        "progress": {
+            "done": total_steps,
+            "total": total_steps,
+            "phase": "complete",
+            "percent": 100.0,
+        },
+        "timing": {
+            "started_at": started_at,
+            "finished_at": (
+                datetime.now(timezone.utc)
+                .isoformat(timespec="milliseconds")
+                .replace("+00:00", "Z")
+            ),
+            "elapsed_ms": elapsed_ms,
+            "search_time_ms": search_time_ms,
+            "searches": searches,
+            "cache_hits": cache_hits,
+            "terminal_positions": terminal_positions,
+            "avg_search_ms": round(search_time_ms / searches, 1) if searches else 0.0,
+        },
+        "moves": records,
+    }
+    all_confirmed = bool(confirmed_positions) and not any(
+        record.get("needs_confirmation")
+        for record in records
+        if not record.get("is_book")
+    )
+    return report, all_confirmed

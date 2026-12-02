@@ -308,3 +308,120 @@ def test_stockfish_jobs_are_isolated_per_coordinator(tmp_path, monkeypatch) -> N
     )
     with manager._lock:
         assert not manager._jobs
+
+
+def test_post_checkmate_navigation_keeps_finished_and_isolates_cursors() -> None:
+    rooms = RoomManager()
+    alice, bob, carol, *_ = open_room(rooms)
+
+    for move in ("f3", "e5", "g4", "Qh4#"):
+        turn = alice if move in ("f3", "g4") else bob
+        state = assert_ok(turn.make_move(move))
+
+    assert state["status"]["state"] == "checkmate"
+    assert state["room"]["status"] == "finished"
+
+    # Navigating back to ply 0 by either player or spectator keeps the game finished
+    # and gives each participant an independent board cursor.
+    carol_zero = assert_ok(carol.navigate_ply(0))
+    assert carol_zero["ply"] == 0
+    assert carol_zero["status"]["state"] == "checkmate"
+    assert carol_zero["room"]["status"] == "finished"
+    assert carol_zero["room"]["fair_play"] is False
+
+    alice_two = assert_ok(alice.navigate_ply(2))
+    assert alice_two["ply"] == 2
+    assert alice_two["status"]["state"] == "checkmate"
+    assert alice_two["room"]["status"] == "finished"
+    assert alice_two["room"]["rematch_available"] is True
+
+    # Bob hasn't navigated, so Bob still sees the final mate position (ply 4).
+    bob_state = assert_ok(bob.get_game_state())
+    assert bob_state["ply"] == 4
+    assert bob_state["status"]["state"] == "checkmate"
+
+    # Stepping to an earlier ply must never let anyone overwrite checkmate.
+    assert_error(alice.make_move("e4"), "game_over")
+    assert_error(bob.make_move("e4"), "game_over")
+    assert_error(carol.make_move("e4"), "invalid_input")
+    assert rooms.get_room(alice_two["room"]["room_id"]).session.view_ply == 4
+
+    # Rematch resets the game and clears everyone's post-game viewer cursor.
+    rematch = assert_ok(alice.rematch_room())
+    assert rematch["ply"] == 0
+    assert rematch["total_plies"] == 0
+    assert rematch["room"]["status"] == "active"
+    assert assert_ok(carol.get_game_state())["ply"] == 0
+
+
+def test_black_reconnect_from_new_tab_keeps_seat() -> None:
+    rooms = RoomManager()
+    host = ChessMasterApi(client_id="alice", session_id="tab-a1", rooms=rooms)
+    guest = ChessMasterApi(client_id="bob", session_id="tab-b1", rooms=rooms)
+    code = assert_ok(host.create_room())["room"]["room_id"]
+    joined = assert_ok(guest.join_room(code))
+    assert joined["room"]["seat"] == "black"
+
+    # Bob opens a fresh browser tab with the same client_id and a new session_id.
+    reconnected = ChessMasterApi(client_id="bob", session_id="tab-b2", rooms=rooms)
+    state = assert_ok(reconnected.join_room(code))
+    assert state["room"]["seat"] == "black"
+    assert state["room"]["spectator"] is False
+    assert state["room"]["status"] == "active"
+
+    assert_ok(host.make_move("e4"))
+    moved = assert_ok(reconnected.make_move("e5"))
+    assert moved["total_plies"] == 2
+
+
+def test_load_archived_game_leaves_active_room() -> None:
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(":memory:")
+    rooms = RoomManager()
+    alice = ChessMasterApi(store=store, client_id="alice", session_id="tab-a", rooms=rooms)
+    bob = ChessMasterApi(store=store, client_id="bob", session_id="tab-b", rooms=rooms)
+    try:
+        assert_ok(alice.new_game("pass_play"))
+        assert_ok(alice.make_move("e4"))
+        assert_ok(alice.make_move("e5"))
+        archived_id = assert_ok(alice.save_current_game())["game"]["game_id"]
+
+        code = assert_ok(alice.create_room())["room"]["room_id"]
+        assert_ok(bob.join_room(code))
+
+        loaded = assert_ok(alice.load_archived_game(archived_id))
+        assert loaded["room"] is None
+        assert loaded["game_id"] == archived_id
+        # Alice can now play locally without room turn/fair-play locks.
+        assert_ok(alice.make_move("Nf3"))
+    finally:
+        alice._detach()
+        bob._detach()
+        store.close()
+
+
+def test_offer_or_accept_draw_rejected_while_waiting() -> None:
+    rooms = RoomManager()
+    alice = make_api("alice", rooms)
+    assert_ok(alice.create_room())
+    assert_error(alice.offer_or_accept_draw("offer"), "invalid_input")
+
+
+def test_room_manager_enforces_max_rooms_after_pruning() -> None:
+    now = [100.0]
+    rooms = RoomManager(clock=lambda: now[0], idle_ttl=10.0, max_rooms=2)
+    r1 = rooms.create_room("c1")
+    r2 = rooms.create_room("c2")
+    assert r1.room_id != r2.room_id
+
+    from chess_master.engine.errors import InvalidInputError
+
+    with pytest.raises(InvalidInputError) as exc:
+        rooms.create_room("c3")
+    assert "capacity" in exc.value.message.lower()
+
+    # Advancing time past idle_ttl prunes expired rooms first so creation succeeds.
+    now[0] += 11.0
+    r3 = rooms.create_room("c3")
+    assert rooms.get_room(r3.room_id) is r3

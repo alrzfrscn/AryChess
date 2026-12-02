@@ -20,8 +20,13 @@ import time
 from collections import OrderedDict
 from typing import Any, Callable
 
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.bridge.rooms import RoomManager
+from chess_master.bridge.api import (
+    DEFAULT_PUBLIC_MAX_GAMES,
+    ChessMasterApi,
+    _DisabledEngineWorker,
+    is_public_web_env,
+)
+from chess_master.bridge.rooms import DEFAULT_MAX_ROOMS, RoomManager
 from chess_master.engine.stockfish import StockfishManager
 from chess_master.storage.db import GameStore
 
@@ -30,6 +35,7 @@ __all__ = [
     "DEFAULT_MAX_SESSIONS",
     "SESSION_ID_PATTERN",
     "SessionManager",
+    "is_valid_client_id",
     "is_valid_session_id",
 ]
 
@@ -73,22 +79,62 @@ class SessionManager:
         idle_ttl: float = DEFAULT_IDLE_TTL,
         clock: Callable[[], float] = time.monotonic,
         rooms: RoomManager | None = None,
+        public_web: bool | None = None,
+        max_games_per_client: int | None = None,
+        max_rooms: int | None = None,
     ) -> None:
-        if worker is None and template_api is not None:
-            worker = template_api.worker
+        if public_web is not None:
+            self._public_web = bool(public_web)
+        elif template_api is not None:
+            self._public_web = bool(getattr(template_api, "public_web", False)) or is_public_web_env()
+        else:
+            self._public_web = is_public_web_env()
+
+        if max_games_per_client is not None:
+            self._max_games_per_client: int | None = max(1, int(max_games_per_client))
+        elif template_api is not None and getattr(template_api, "_max_games_per_client", None) is not None:
+            self._max_games_per_client = template_api._max_games_per_client
+        elif self._public_web:
+            self._max_games_per_client = DEFAULT_PUBLIC_MAX_GAMES
+        else:
+            self._max_games_per_client = None
+
         if store is None and template_api is not None:
             store = template_api.store
-        self._owns_worker = worker is None
+
+        if self._public_web:
+            # Public web mode never creates or shares a native Stockfish worker.
+            self._owns_worker = False
+            self._worker: Any = _DisabledEngineWorker()
+        else:
+            if worker is None and template_api is not None:
+                worker = template_api.worker
+            self._owns_worker = worker is None
+            self._worker = worker
+
         self._owns_store = store is None
-        self._rooms = rooms if rooms is not None else RoomManager()
-        self._engine_path = engine_path
-        self._worker: StockfishManager | None = worker
-        self._store: GameStore = store if store is not None else GameStore(db_path)
+        self._rooms = (
+            rooms
+            if rooms is not None
+            else RoomManager(
+                max_rooms=max_rooms if max_rooms is not None else DEFAULT_MAX_ROOMS
+            )
+        )
+        self._engine_path = None if self._public_web else engine_path
+        self._store: GameStore = (
+            store
+            if store is not None
+            else GameStore(db_path, max_games_per_client=self._max_games_per_client)
+        )
         self._max_sessions = max(1, int(max_sessions))
         self._idle_ttl = float(idle_ttl)
         self._clock = clock
         self._lock = threading.RLock()
         self._entries: OrderedDict[str, _Entry] = OrderedDict()
+
+    @property
+    def public_web(self) -> bool:
+        return self._public_web
 
     @property
     def active_sessions(self) -> int:
@@ -99,7 +145,13 @@ class SessionManager:
     def store(self) -> GameStore:
         return self._store
 
-    def api_for(self, session_id: str, client_id: str | None = None) -> ChessMasterApi:
+    def api_for(
+        self,
+        session_id: str,
+        client_id: str | None = None,
+        *,
+        create: bool = True,
+    ) -> ChessMasterApi:
         """The session's API, creating it on first use.
 
         Raises ``ValueError`` for an id the HTTP layer should have rejected.
@@ -108,12 +160,20 @@ class SessionManager:
         if not is_valid_session_id(session_id):
             raise ValueError("Invalid session id.")
         key = str(session_id).strip()
-        client = client_id if is_valid_client_id(client_id) else None
+        raw_client = (client_id or "").strip() if isinstance(client_id, str) else ""
+        if self._public_web and raw_client:
+            if not is_valid_client_id(raw_client) or raw_client.lower() == "local":
+                raise ValueError("Invalid client id.")
+        client = raw_client if is_valid_client_id(raw_client) else None
         with self._lock:
             now = self._clock()
             self._evict(now)
             entry = self._entries.get(key)
             if entry is None:
+                if not create:
+                    raise ValueError("Session not found or expired.")
+                if self._public_web and client is None:
+                    raise ValueError("Client id is required in public web mode.")
                 entry = _Entry(self._create_api(client or "local", key), now)
                 self._entries[key] = entry
                 self._evict(now)
@@ -138,7 +198,7 @@ class SessionManager:
 
     # -- internals -------------------------------------------------------
     def _create_api(self, client_id: str, session_id: str | None = None) -> ChessMasterApi:
-        if self._worker is None:
+        if self._worker is None and not self._public_web:
             self._worker = StockfishManager(path=self._engine_path)
         return ChessMasterApi(
             engine_path=self._engine_path,
@@ -147,6 +207,8 @@ class SessionManager:
             client_id=client_id,
             session_id=session_id,
             rooms=self._rooms,
+            public_web=self._public_web,
+            max_games_per_client=self._max_games_per_client,
         )
 
     def _evict(self, now: float) -> None:

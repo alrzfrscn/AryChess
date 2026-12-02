@@ -178,8 +178,11 @@ def test_client_archive_scoping_and_shared_game_links(tmp_path) -> None:
         assert shared["game_id"] == game_a
         assert shared["players"]["white"]["name"] == "Alpha"
 
-        # Re-saving a shared game does not move it into the visitor's archive.
-        assert session_b.save_current_game()["data"]["saved"] is True
+        # Re-saving a shared game does not move it into the visitor's archive
+        # and does not leak the original owner's row.
+        resave = session_b.save_current_game()["data"]
+        assert resave["saved"] is False
+        assert resave["game"] is None
         assert session_b.list_archived_games()["data"]["total"] == 1
         assert session_a.list_archived_games()["data"]["total"] == 1
 
@@ -385,9 +388,11 @@ def test_shared_link_visitor_cannot_mutate_owner_game(tmp_path) -> None:
         pgn_before = owner_row["pgn"]
 
         assert session_b.load_archived_game(game_a)["ok"] is True
-        # B plays on and saves the shared line; A's row must not change.
+        # B plays on and saves the shared line; A's row must not change and B gets no owner data.
         assert session_b.make_move("Nf3")["ok"] is True
-        assert session_b.save_current_game()["data"]["saved"] is True
+        resave = session_b.save_current_game()["data"]
+        assert resave["saved"] is False
+        assert resave["game"] is None
         stored = session_a._store.get_game(game_a)
         assert stored["pgn"] == pgn_before
         assert (stored["client_id"] or "local") == "client-a"

@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import zlib
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -156,9 +156,19 @@ def _utc_now() -> str:
 class GameStore:
     """Thread-safe access to the two-table local archive."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        max_games_per_client: int | None = None,
+    ) -> None:
         raw = str(path) if path is not None else ""
         self.path: str | Path = raw if raw == ":memory:" else Path(raw or DEFAULT_DB_PATH)
+        self.max_games_per_client: int | None = (
+            max(1, int(max_games_per_client))
+            if max_games_per_client is not None
+            else None
+        )
         if self.path != ":memory:":
             Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -195,7 +205,12 @@ class GameStore:
         )
 
     # -- games -----------------------------------------------------------
-    def upsert_game(self, record: Mapping[str, Any]) -> dict[str, Any]:
+    def upsert_game(
+        self,
+        record: Mapping[str, Any],
+        *,
+        max_games_per_client: int | None = None,
+    ) -> dict[str, Any] | None:
         game_id = str(record.get("game_id") or "").strip()
         if not game_id:
             raise ValueError("An archived game needs a game_id.")
@@ -216,6 +231,11 @@ class GameStore:
         # The first client to archive a game keeps it, so opening a share link
         # and replaying the game never moves it into the visitor's archive.
         updates = f"{updates}, client_id = games.client_id"
+        limit = (
+            max_games_per_client
+            if max_games_per_client is not None
+            else self.max_games_per_client
+        )
         with self._lock:
             self._conn.execute(
                 f"INSERT INTO games ({columns}) VALUES ({placeholders}) "
@@ -223,11 +243,30 @@ class GameStore:
                 "WHERE games.client_id = excluded.client_id",
                 [row[column] for column in GAME_COLUMNS],
             )
-            self._conn.commit()
+            # Only return the row if the caller owns it; never leak another
+            # client's row (and client_id) on a game_id conflict.
             stored = self._conn.execute(
-                "SELECT * FROM games WHERE game_id = ?", (game_id,)
+                "SELECT * FROM games WHERE game_id = ? AND client_id = ?",
+                (game_id, row["client_id"]),
             ).fetchone()
-        return dict(stored) if stored is not None else {}
+            if stored is not None and limit is not None:
+                limit_val = max(1, int(limit))
+                victim_rows = self._conn.execute(
+                    "SELECT game_id FROM games "
+                    "WHERE client_id = ? "
+                    "ORDER BY updated_at DESC, created_at DESC, rowid DESC "
+                    "LIMIT -1 OFFSET ?",
+                    (row["client_id"], limit_val),
+                ).fetchall()
+                if victim_rows:
+                    victim_ids = [victim[0] for victim in victim_rows]
+                    victim_placeholders = ", ".join("?" for _ in victim_ids)
+                    self._conn.execute(
+                        f"DELETE FROM games WHERE game_id IN ({victim_placeholders})",
+                        victim_ids,
+                    )
+            self._conn.commit()
+        return dict(stored) if stored is not None else None
 
     def get_game(self, game_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -338,11 +377,29 @@ class GameStore:
                 self._conn.execute("DELETE FROM reviews")
                 self._conn.execute("DELETE FROM games")
             self._conn.commit()
-        self._vacuum()
         return deleted
 
-    def _vacuum(self) -> None:
-        """Reclaim free pages without holding the store lock during VACUUM."""
+    def prune_old_games(self, max_age_days: int = 60) -> int:
+        """Delete archived games (and cascading reviews) older than ``max_age_days``."""
+
+        days = int(max_age_days)
+        if days < 0:
+            raise ValueError("max_age_days must be non-negative.")
+        cutoff = (
+            (datetime.now(timezone.utc) - timedelta(days=days))
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z")
+        )
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM games WHERE COALESCE(updated_at, created_at, '') < ?",
+                (cutoff,),
+            )
+            self._conn.commit()
+            return int(cursor.rowcount)
+
+    def vacuum(self) -> None:
+        """Reclaim free pages outside request paths (scheduled maintenance only)."""
 
         if self.path == ":memory:":
             return
@@ -353,8 +410,8 @@ class GameStore:
             finally:
                 conn.close()
         except sqlite3.Error:
-            # shortcut: a busy database keeps its free pages; the next clear
-            # retries the vacuum. Never fail a successful delete over it.
+            # shortcut: a busy database keeps its free pages until the next
+            # maintenance pass; never fail callers over it.
             pass
 
     # -- reviews ---------------------------------------------------------

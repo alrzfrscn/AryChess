@@ -183,3 +183,32 @@ def test_variation_count_walks_a_deep_tree_iteratively() -> None:
     child.add_variation(chess.Move.from_uci("e7e5"))
     child.add_variation(chess.Move.from_uci("c7c5"))
     assert _count_variation_edges(branch) == 1
+
+
+def test_parse_pgn_enforces_byte_ply_and_comment_caps() -> None:
+    from chess_master.engine.pgn_io import (
+        MAX_PGN_BYTES,
+        MAX_PGN_COMMENT_CHARS,
+        MAX_PGN_PLIES,
+    )
+
+    huge = "1. e4 e5 " + ("{" + "a" * (MAX_PGN_BYTES + 100) + "} ")
+    with pytest.raises(InvalidPgnError):
+        parse_pgn(huge)
+
+    # Generate > 600 plies via repeated knight shuffles within byte budget.
+    pairs = ["Nf3", "Nf6", "Ng1", "Ng8"] * 155  # 620 plies
+    tokens = []
+    for idx in range(0, len(pairs), 2):
+        tokens.append(f"{idx // 2 + 1}. {pairs[idx]} {pairs[idx + 1]}")
+    long_pgn = " ".join(tokens) + " *"
+    assert len(long_pgn.encode("utf-8")) < MAX_PGN_BYTES
+    with pytest.raises(InvalidPgnError) as ply_err:
+        parse_pgn(long_pgn)
+    assert str(MAX_PGN_PLIES) in ply_err.value.message
+
+    long_comment = "x" * (MAX_PGN_COMMENT_CHARS + 250)
+    commented = f"{{{long_comment}}} 1. e4 {{{long_comment}}} e5 *"
+    parsed = parse_pgn(commented)
+    assert len(parsed.start_comment) == MAX_PGN_COMMENT_CHARS
+    assert len(parsed.moves[0].comment) == MAX_PGN_COMMENT_CHARS

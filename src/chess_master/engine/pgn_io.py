@@ -14,8 +14,19 @@ from chess_master.engine.fen import validate_fen
 from chess_master.engine.replay import capture_on_move
 from chess_master.models.game import MoveRecord
 
-__all__ = ["PgnImport", "build_pgn", "parse_pgn", "players_from_headers"]
+__all__ = [
+    "MAX_PGN_BYTES",
+    "MAX_PGN_COMMENT_CHARS",
+    "MAX_PGN_PLIES",
+    "PgnImport",
+    "build_pgn",
+    "parse_pgn",
+    "players_from_headers",
+]
 
+MAX_PGN_BYTES = 128 * 1024
+MAX_PGN_PLIES = 600
+MAX_PGN_COMMENT_CHARS = 1000
 _SUPPORTED_RESULTS = {"1-0", "0-1", "1/2-1/2", "*"}
 
 
@@ -96,6 +107,11 @@ def parse_pgn(pgn_text: str) -> PgnImport:
 
     if not isinstance(pgn_text, str):
         raise InvalidPgnError("A PGN must be provided as text.")
+    if len(pgn_text.encode("utf-8")) > MAX_PGN_BYTES:
+        raise InvalidPgnError(
+            f"The PGN exceeds the maximum size of {MAX_PGN_BYTES // 1024} KB.",
+            details={"max_bytes": MAX_PGN_BYTES},
+        )
     text = pgn_text.strip()
     if not text:
         raise InvalidPgnError("Paste a PGN to import a game.")
@@ -141,6 +157,11 @@ def parse_pgn(pgn_text: str) -> PgnImport:
     comment_count = 0
 
     for node in game.mainline():
+        if len(moves) >= MAX_PGN_PLIES:
+            raise InvalidPgnError(
+                f"The PGN exceeds the maximum length of {MAX_PGN_PLIES} half-moves (plies).",
+                details={"max_plies": MAX_PGN_PLIES},
+            )
         move = node.move
         if move is None:
             raise InvalidPgnError("The PGN contains a null move, which is not supported.")
@@ -157,7 +178,7 @@ def parse_pgn(pgn_text: str) -> PgnImport:
         captured = capture_on_move(board, move)
         board.push(move)
 
-        comment = (node.comment or "").strip()
+        comment = (node.comment or "").strip()[:MAX_PGN_COMMENT_CHARS]
         if comment:
             comment_count += 1
 
@@ -195,7 +216,7 @@ def parse_pgn(pgn_text: str) -> PgnImport:
         start_fen=start_fen,
         moves=moves,
         headers=headers,
-        start_comment=(game.comment or "").strip(),
+        start_comment=(game.comment or "").strip()[:MAX_PGN_COMMENT_CHARS],
         variants_ignored=variants_ignored,
         comment_count=comment_count,
         warnings=warnings,

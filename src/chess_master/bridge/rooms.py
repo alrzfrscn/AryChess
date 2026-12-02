@@ -17,10 +17,17 @@ from typing import Any
 from chess_master.engine.errors import InvalidInputError
 from chess_master.engine.game import GameSession
 
-__all__ = ["DEFAULT_IDLE_TTL", "ROOM_CODE_LENGTH", "Room", "RoomManager"]
+__all__ = [
+    "DEFAULT_IDLE_TTL",
+    "DEFAULT_MAX_ROOMS",
+    "ROOM_CODE_LENGTH",
+    "Room",
+    "RoomManager",
+]
 
 ROOM_CODE_LENGTH = 8
 DEFAULT_IDLE_TTL = 2 * 60 * 60.0
+DEFAULT_MAX_ROOMS = 1000
 # No 0/o or 1/l: room codes are read out loud and typed by hand.
 _CODE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
 
@@ -71,7 +78,11 @@ class Room:
             if not tab or self.white_session in (None, tab) or self.black_client:
                 return "white"
         if self.black_client and client == self.black_client:
-            if not tab or self.black_session in (None, tab):
+            if (
+                not tab
+                or self.black_session in (None, tab)
+                or self.black_client != self.white_client
+            ):
                 return "black"
         return None
 
@@ -102,10 +113,12 @@ class RoomManager:
         *,
         clock: Any = time.monotonic,
         idle_ttl: float = DEFAULT_IDLE_TTL,
+        max_rooms: int = DEFAULT_MAX_ROOMS,
     ) -> None:
         self.lock = threading.RLock()
         self._clock = clock
         self._idle_ttl = float(idle_ttl)
+        self._max_rooms = max(1, int(max_rooms))
         self._rooms: dict[str, Room] = {}
 
     def create_room(
@@ -120,6 +133,10 @@ class RoomManager:
         with self.lock:
             now = self._clock()
             self._prune(now)
+            if len(self._rooms) >= self._max_rooms:
+                raise InvalidInputError(
+                    "Server room capacity reached. Please try again shortly."
+                )
             session = GameSession.new_game("online", options)
             if session.clock is not None:
                 # The clock runs only once both players are seated.
