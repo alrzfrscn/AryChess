@@ -15,7 +15,11 @@ from starlette.websockets import WebSocketDisconnect
 from chess_master import app as app_module
 from chess_master.bridge import api as api_module
 from chess_master.bridge import sessions as sessions_module
-from chess_master.bridge.asgi_app import create_asgi_app, create_public_app
+from chess_master.bridge.asgi_app import (
+    RateLimitMiddleware,
+    create_asgi_app,
+    create_public_app,
+)
 from chess_master.bridge.ws_hub import RoomHub
 from chess_master.paths import WEB_ROOT
 
@@ -628,3 +632,92 @@ def test_asgi_dev_mode_allows_health_info_and_zero_session_boot(tmp_path: Path) 
         assert r_state.status_code == 200
         assert r_state.json()["ok"] is True
         assert app.state.sessions.active_sessions == 0
+
+
+# -- 5. Per-IP rate limiting -----------------------------------------------
+
+
+def test_rate_limiter_enforces_limits_and_toggles(
+    tmp_path: Path, monkeypatch
+) -> None:
+    app = create_asgi_app(public_web=True, db_path=tmp_path / "rl.db")
+    assert app.state.rate_limit_enabled is True
+    with TestClient(app) as client:
+        # Expensive RPC limit: 20/min on load_pgn; 21st returns 429 rate_limited.
+        for idx in range(20):
+            resp = client.post(
+                "/api/load_pgn",
+                content='{"args":["1. e4 e5"],"kwargs":{}}',
+                headers=_headers(f"rl-s-{idx}", "rl-v"),
+            )
+            assert resp.status_code == 200
+
+        blocked = client.post(
+            "/api/load_pgn",
+            content='{"args":["1. e4 e5"],"kwargs":{}}',
+            headers=_headers("rl-s-20", "rl-v"),
+        )
+        assert blocked.status_code == 429
+        assert blocked.json() == {
+            "ok": False,
+            "data": None,
+            "error": {
+                "code": "rate_limited",
+                "message": "Too many requests. Please slow down.",
+            },
+        }
+        retry_after = int(blocked.headers.get("retry-after") or "0")
+        assert retry_after >= 1
+        assert blocked.headers.get("cache-control") == "no-store"
+        _assert_security_headers(blocked.headers)
+
+        # General POST /api/* limit: 20 tokens already spent above, 100 more pass, 121st -> 429.
+        for _ in range(100):
+            ok_resp = client.post(
+                "/api/get_game_state",
+                content='{"args":[],"kwargs":{}}',
+                headers=_headers("rl-gen", "rl-v"),
+            )
+            assert ok_resp.status_code == 200
+
+        general_blocked = client.post(
+            "/api/get_game_state",
+            content='{"args":[],"kwargs":{}}',
+            headers=_headers("rl-gen", "rl-v"),
+        )
+        assert general_blocked.status_code == 429
+        assert general_blocked.json()["error"]["code"] == "rate_limited"
+
+        # Stateless GET endpoints remain unaffected by POST rate limit.
+        assert client.get("/api/health").status_code == 200
+
+    # Explicit rate_limit=False disables middleware
+    unthrottled = create_asgi_app(
+        public_web=True, db_path=tmp_path / "rl-off.db", rate_limit=False
+    )
+    assert unthrottled.state.rate_limit_enabled is False
+    with TestClient(unthrottled) as client:
+        for idx in range(25):
+            r = client.post(
+                "/api/load_pgn",
+                content='{"args":["1. e4 e5"],"kwargs":{}}',
+                headers=_headers(f"off-{idx}", "off-v"),
+            )
+            assert r.status_code == 200
+
+    # CHESS_MASTER_RATE_LIMIT=0 disables rate limiting in create_public_app()
+    monkeypatch.setenv("CHESS_MASTER_PUBLIC", "1")
+    monkeypatch.setenv("CHESS_MASTER_DB_PATH", str(tmp_path / "rl-env.db"))
+    monkeypatch.setenv("CHESS_MASTER_RATE_LIMIT", "0")
+    env_off = create_public_app()
+    assert env_off.state.rate_limit_enabled is False
+
+    # Bounded LRU key cap prevents unbounded memory growth
+    async def dummy_app(scope, receive, send):
+        return None
+
+    limiter = RateLimitMiddleware(dummy_app, max_clients=3)
+    for i in range(10):
+        assert limiter._consume(f"10.0.0.{i}", "get_game_state", 100.0) is None
+    assert len(limiter._buckets) == 3
+    assert list(limiter._buckets.keys()) == ["10.0.0.7", "10.0.0.8", "10.0.0.9"]

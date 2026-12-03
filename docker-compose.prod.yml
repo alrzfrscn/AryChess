@@ -1,0 +1,72 @@
+services:
+  chess-master:
+    build: .
+    image: chess-master:1.0.0
+    expose:
+      - "8000"
+    environment:
+      CHESS_MASTER_PUBLIC: "1"
+      CHESS_MASTER_HOST: "0.0.0.0"
+      PORT: "8000"
+      CHESS_MASTER_DB_PATH: /app/state/chess_master.db
+      CHESS_MASTER_MAX_SESSIONS: "${CHESS_MASTER_MAX_SESSIONS:-2000}"
+      CHESS_MASTER_MAX_ROOMS: "${CHESS_MASTER_MAX_ROOMS:-1000}"
+      CHESS_MASTER_IDLE_TTL: "${CHESS_MASTER_IDLE_TTL:-1800}"
+      CHESS_MASTER_MAX_GAMES_PER_CLIENT: "${CHESS_MASTER_MAX_GAMES_PER_CLIENT:-100}"
+      CHESS_MASTER_FORWARDED_ALLOW_IPS: "172.16.0.0/12,10.0.0.0/8,127.0.0.1"
+    volumes:
+      - ./state:/app/state
+    networks:
+      - internal
+    restart: unless-stopped
+    stop_grace_period: 15s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 512M
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      chess-master:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SITE_DOMAIN: "${SITE_DOMAIN:-localhost}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./src/chess_master/web:/srv/web:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - internal
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+
+networks:
+  internal:
+    driver: bridge
+
+volumes:
+  caddy_data:
+  caddy_config:

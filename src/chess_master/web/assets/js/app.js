@@ -34,6 +34,7 @@ const refs = {
   bottomPlayer: $("player-bottom"),
   newGameDialog: $("new-game-dialog"),
   engineDialog: $("engine-dialog"),
+  licensesDialog: $("licenses-dialog"),
   confirmDialog: $("confirm-dialog"),
   bootError: $("boot-error"),
   bootErrorMessage: $("boot-error-message"),
@@ -1966,11 +1967,12 @@ function wireShell() {
   $("engine-form")?.addEventListener("submit", configureEngine);
   $("btn-engine-auto")?.addEventListener("click", autoDetectEngine);
   $("btn-engine-config")?.addEventListener("click", openEngineDialog);
+  $("btn-licenses")?.addEventListener("click", () => openDialog(refs.licensesDialog));
 
   for (const closer of document.querySelectorAll("[data-close-dialog]")) {
     closer.addEventListener("click", () => closeDialog(closer.closest("dialog")));
   }
-  for (const dialog of [refs.newGameDialog, refs.engineDialog]) {
+  for (const dialog of [refs.newGameDialog, refs.engineDialog, refs.licensesDialog]) {
     dialog?.addEventListener("click", (event) => {
       if (event.target === dialog) closeDialog(dialog);
     });

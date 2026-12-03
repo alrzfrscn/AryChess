@@ -13,9 +13,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import mimetypes
 import os
 import re
+import time
+from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -58,7 +61,12 @@ from chess_master.bridge.sessions import (
 from chess_master.bridge.ws_hub import RoomHub
 from chess_master.paths import WEB_ROOT
 
-__all__ = ["SecurityHeadersMiddleware", "create_asgi_app", "create_public_app"]
+__all__ = [
+    "RateLimitMiddleware",
+    "SecurityHeadersMiddleware",
+    "create_asgi_app",
+    "create_public_app",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +77,18 @@ _ARCHIVE_MAX_AGE_DAYS = 60
 _WS_HEARTBEAT_SECONDS = 30.0
 _MAX_SMALL_BODY_BYTES = 256 * 1024
 _MAX_LARGE_BODY_BYTES = 2 * 1024 * 1024
+
+_RATE_LIMIT_GENERAL_PER_MINUTE = 120
+_RATE_LIMIT_EXPENSIVE_PER_MINUTE = 20
+_RATE_LIMIT_MAX_CLIENTS = 10_000
+_EXPENSIVE_RATE_LIMIT_METHODS = frozenset(
+    {
+        "create_room",
+        "load_pgn",
+        "complete_client_review",
+        "save_current_game",
+    }
+)
 
 _LARGE_BODY_METHODS = frozenset(
     {"complete_client_review", "find_review_confirm_positions"}
@@ -277,6 +297,118 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+class _ClientBucket:
+    """Dual token-bucket state for a single client IP."""
+
+    __slots__ = (
+        "general_tokens",
+        "general_ts",
+        "expensive_tokens",
+        "expensive_ts",
+    )
+
+    def __init__(self, general_cap: float, expensive_cap: float, now: float) -> None:
+        self.general_tokens = general_cap
+        self.general_ts = now
+        self.expensive_tokens = expensive_cap
+        self.expensive_ts = now
+
+
+class RateLimitMiddleware:
+    """Bounded-memory O(1) per-IP token-bucket rate limiter for POST /api/*."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        general_per_minute: int = _RATE_LIMIT_GENERAL_PER_MINUTE,
+        expensive_per_minute: int = _RATE_LIMIT_EXPENSIVE_PER_MINUTE,
+        max_clients: int = _RATE_LIMIT_MAX_CLIENTS,
+    ) -> None:
+        self.app = app
+        self._general_cap = float(max(1, general_per_minute))
+        self._general_rate = self._general_cap / 60.0
+        self._expensive_cap = float(max(1, expensive_per_minute))
+        self._expensive_rate = self._expensive_cap / 60.0
+        self._max_clients = max(1, max_clients)
+        self._buckets: OrderedDict[str, _ClientBucket] = OrderedDict()
+
+    @staticmethod
+    def _client_ip(scope: Scope) -> str:
+        client = scope.get("client")
+        if client and len(client) >= 1 and client[0]:
+            return str(client[0])
+        return "unknown"
+
+    def _consume(self, client_ip: str, method_name: str, now: float) -> int | None:
+        bucket = self._buckets.get(client_ip)
+        if bucket is None:
+            bucket = _ClientBucket(self._general_cap, self._expensive_cap, now)
+            self._buckets[client_ip] = bucket
+            while len(self._buckets) > self._max_clients:
+                self._buckets.popitem(last=False)
+        else:
+            self._buckets.move_to_end(client_ip)
+
+        elapsed_gen = max(0.0, now - bucket.general_ts)
+        bucket.general_tokens = min(
+            self._general_cap, bucket.general_tokens + elapsed_gen * self._general_rate
+        )
+        bucket.general_ts = now
+
+        is_expensive = method_name in _EXPENSIVE_RATE_LIMIT_METHODS
+        if is_expensive:
+            elapsed_exp = max(0.0, now - bucket.expensive_ts)
+            bucket.expensive_tokens = min(
+                self._expensive_cap,
+                bucket.expensive_tokens + elapsed_exp * self._expensive_rate,
+            )
+            bucket.expensive_ts = now
+            if bucket.expensive_tokens < 1.0:
+                deficit = 1.0 - bucket.expensive_tokens
+                return max(1, math.ceil(deficit / self._expensive_rate))
+
+        if bucket.general_tokens < 1.0:
+            deficit = 1.0 - bucket.general_tokens
+            return max(1, math.ceil(deficit / self._general_rate))
+
+        bucket.general_tokens -= 1.0
+        if is_expensive:
+            bucket.expensive_tokens -= 1.0
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("method") != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path") or ""
+        if not path.startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+
+        method_name = path[5:].strip("/")
+        client_ip = self._client_ip(scope)
+        retry_after = self._consume(client_ip, method_name, time.monotonic())
+        if retry_after is not None:
+            response = _json_response(
+                {
+                    "ok": False,
+                    "data": None,
+                    "error": {
+                        "code": "rate_limited",
+                        "message": "Too many requests. Please slow down.",
+                    },
+                },
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+            )
+            await response(scope, receive, send)
+            return
+
+        await self.app(scope, receive, send)
+
+
 async def _read_body_bounded(request: Request, max_bytes: int) -> tuple[bytes | None, str | None]:
     raw_len = request.headers.get("content-length")
     if raw_len is not None:
@@ -344,11 +476,17 @@ def create_asgi_app(
     max_rooms: int = DEFAULT_MAX_ROOMS,
     max_games_per_client: int | None = DEFAULT_PUBLIC_MAX_GAMES,
     web_root: Path = WEB_ROOT,
+    rate_limit: bool = True,
 ) -> Starlette:
     """Create the async Starlette application for Chess Master."""
 
     resolved_root = Path(web_root).resolve()
     resolved_public = bool(public_web)
+    effective_rate_limit = bool(
+        resolved_public
+        and rate_limit
+        and os.environ.get("CHESS_MASTER_RATE_LIMIT", "").strip() != "0"
+    )
     rooms = RoomManager(idle_ttl=idle_ttl, max_rooms=max_rooms)
     sessions = SessionManager(
         engine_path=None if resolved_public else engine_path,
@@ -795,12 +933,15 @@ def create_asgi_app(
     ]
 
     app = Starlette(routes=routes, lifespan=lifespan)
+    if effective_rate_limit:
+        app.add_middleware(RateLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)
     app.state.sessions = sessions
     app.state.rooms = rooms
     app.state.hub = hub
     app.state.store = sessions.store
     app.state.public_web = resolved_public
+    app.state.rate_limit_enabled = effective_rate_limit
     return app
 
 
@@ -962,6 +1103,8 @@ def create_public_app() -> Starlette:
     else:
         max_games = DEFAULT_PUBLIC_MAX_GAMES if public_web else None
 
+    rate_limit = os.environ.get("CHESS_MASTER_RATE_LIMIT", "").strip() != "0"
+
     return create_asgi_app(
         public_web=public_web,
         db_path=db_path,
@@ -969,4 +1112,5 @@ def create_public_app() -> Starlette:
         idle_ttl=idle_ttl,
         max_rooms=max_rooms,
         max_games_per_client=max_games,
+        rate_limit=rate_limit,
     )

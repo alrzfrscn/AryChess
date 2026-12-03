@@ -5,8 +5,10 @@ services:
     ports:
       - "8000:8000"
     environment:
-      CHESS_MASTER_HOST: 0.0.0.0
+      CHESS_MASTER_PUBLIC: "1"
+      CHESS_MASTER_HOST: "0.0.0.0"
       PORT: "8000"
+      CHESS_MASTER_DB_PATH: /app/state/chess_master.db
     volumes:
       - ./state:/app/state
     restart: unless-stopped

@@ -6,8 +6,14 @@
     <meta name="color-scheme" content="dark" />
     <meta
       name="description"
-      content="Chess Master — a precision chess desktop studio with a native Python bridge, Stockfish 400–3000 Elo and live evaluation."
+      content="Chess Master — a precision web chess studio with Stockfish 400–3000 Elo in your browser, live evaluation, Game Review, opening explorer, and online rooms."
     />
+    <meta property="og:title" content="Chess Master — Precision Play" />
+    <meta
+      property="og:description"
+      content="Play Pass & Play, Stockfish (400–3000 Elo), or online rooms with live evaluation, opening explorer, and Game Review right in your browser."
+    />
+    <meta property="og:type" content="website" />
     <title>Chess Master — Precision Play</title>
     <link
       rel="icon"
@@ -271,10 +277,16 @@
             <span class="status-dot is-pending" id="bridge-dot"></span>
             <span id="bridge-label">Connecting to bridge</span>
           </div>
-          <button type="button" class="engine-setup-link" id="btn-engine-config">
-            <svg class="icon"><use href="#i-cpu" /></svg>
-            <span>Engine setup</span>
-          </button>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <button type="button" class="engine-setup-link" id="btn-engine-config">
+              <svg class="icon"><use href="#i-cpu" /></svg>
+              <span>Engine setup</span>
+            </button>
+            <button type="button" class="engine-setup-link" id="btn-licenses">
+              <svg class="icon"><use href="#i-info" /></svg>
+              <span>About &amp; Licenses</span>
+            </button>
+          </div>
           <span class="version" id="app-version">v1.0.0</span>
         </div>
       </aside>
@@ -1452,6 +1464,60 @@
           <button type="submit" class="btn btn-primary" id="btn-engine-save">Use engine</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog class="dialog" id="licenses-dialog" aria-labelledby="licenses-title">
+      <div class="dialog-card">
+        <div class="dialog-head">
+          <div>
+            <p class="eyebrow">Open source</p>
+            <h2 id="licenses-title">About &amp; Licenses</h2>
+          </div>
+          <button type="button" class="icon-btn dialog-close" data-close-dialog aria-label="Close">
+            <svg class="icon"><use href="#i-x" /></svg>
+          </button>
+        </div>
+
+        <p class="confirm-copy">
+          Chess Master is an open-source chess studio powered by the following software and assets:
+        </p>
+
+        <ul style="margin:12px 0;padding-left:18px;display:grid;gap:7px;font-size:12px;line-height:1.45;color:var(--text-soft)">
+          <li>
+            <strong>Chess Master</strong> (MIT) —
+            <a href="https://github.com/alrzfrscn/Chess-Master" target="_blank" rel="noopener noreferrer" style="color:var(--jade)">Source on GitHub</a>
+          </li>
+          <li>
+            <strong>Chessground 9.2.1</strong> (GPL-3.0-or-later) —
+            <a href="https://github.com/lichess-org/chessground" target="_blank" rel="noopener noreferrer" style="color:var(--jade)">lichess-org/chessground</a>
+          </li>
+          <li>
+            <strong>Stockfish 19 Lite WASM</strong> (GPL-3.0-or-later) —
+            <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener noreferrer" style="color:var(--jade)">nmrugg/stockfish.js</a>
+          </li>
+          <li>
+            <strong>python-chess</strong> (GPL-3.0-or-later) —
+            <a href="https://github.com/niklasf/python-chess" target="_blank" rel="noopener noreferrer" style="color:var(--jade)">niklasf/python-chess</a>
+          </li>
+          <li>
+            <strong>chess.js 1.4.0</strong> (BSD-2-Clause) —
+            <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener noreferrer" style="color:var(--jade)">jhlywa/chess.js</a>
+          </li>
+          <li>
+            <strong>Fira Sans &amp; Fira Code</strong> (SIL Open Font License 1.1)
+          </li>
+        </ul>
+
+        <p class="dialog-note">
+          Combined distributions incorporating GPL-3.0-or-later components (Chessground, Stockfish, and
+          python-chess) are provided in compliance with the GNU General Public License v3.0. Full license
+          texts are included in <code>THIRD_PARTY_NOTICES.md</code> and beside the bundled vendor files.
+        </p>
+
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-primary" data-close-dialog>Close</button>
+        </div>
+      </div>
     </dialog>
 
     <dialog class="dialog dialog-sm" id="confirm-dialog" aria-labelledby="confirm-title">

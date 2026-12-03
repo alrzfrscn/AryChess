@@ -1,0 +1,41 @@
+{$SITE_DOMAIN:localhost} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+	}
+
+	@https protocol https
+	header @https Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	@static_long {
+		path /assets/vendor/* /assets/fonts/* /assets/pieces/*
+	}
+	handle @static_long {
+		root * /srv/web
+		header Cache-Control "public, max-age=604800"
+		file_server
+	}
+
+	@static_short {
+		path /assets/js/* /assets/css/*
+	}
+	handle @static_short {
+		root * /srv/web
+		header Cache-Control "public, max-age=300, must-revalidate"
+		file_server
+	}
+
+	handle /assets/* {
+		root * /srv/web
+		file_server
+	}
+
+	handle {
+		reverse_proxy chess-master:8000 {
+			flush_interval -1
+		}
+	}
+}
