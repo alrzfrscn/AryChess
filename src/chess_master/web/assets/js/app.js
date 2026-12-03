@@ -1,6 +1,6 @@
 /** Application entry point: bridge boot, state rendering, input routing. */
 
-import { call, connect, detailLines, errorMessage, requestedGameId, requestedRoomId, shareRoomUrl, subscribeEvents } from "./api.js";
+import { call, connect, detailLines, errorMessage, requestedGameId, requestedRoomId, shareRoomUrl, subscribeEvents, subscribeRoom } from "./api.js";
 import { BoardController } from "./board.js";
 import { EditorPanel } from "./editorPanel.js";
 import { OpeningExplorer } from "./explorer.js";
@@ -147,6 +147,17 @@ function isPublicWebMode() {
   return Boolean(caps && (caps.public_web || caps.server_engine === false));
 }
 
+function usesRoomWebSocket() {
+  const caps = app.apiInfo?.capabilities;
+  return Boolean(caps && (caps.room_websocket || caps.public_web || caps.server_engine === false));
+}
+
+function shouldPollServerEngine() {
+  if (isPublicWebMode()) return false;
+  if (app.engineMode === "client_wasm" && usesRoomWebSocket()) return false;
+  return true;
+}
+
 function clearUrlParams(...keys) {
   try {
     const url = new URL(window.location.href);
@@ -232,6 +243,12 @@ function setEngineMode(mode) {
   }
   renderEngineStatusCard();
   renderAll();
+  if (shouldPollServerEngine()) {
+    pushAnalysisOptions();
+    if (!app.pollTimer) startEnginePolling();
+  } else {
+    stopEnginePolling();
+  }
   scheduleClientAnalysis();
   maybeClientBotMove();
 }
@@ -317,7 +334,9 @@ function stateFingerprint(state) {
     state.room ? state.room.room_id : "",
     state.room ? state.room.status : "",
     state.room ? state.room.seat : "",
+    state.room && state.room.seats ? Boolean(state.room.seats.black) : "",
     state.room ? state.room.rematch_available : "",
+    state.status ? state.status.state : "",
     state.status ? state.status.draw_offer_by : "",
   ].join("|");
 }
@@ -665,6 +684,7 @@ function applyState(state, { autoOrient = false } = {}) {
   board.clearPromotion();
   hidePromotion();
   anchorClock(state);
+  syncRoomSocket(state);
   renderAll();
   if (gameChanged && (state.source === "pgn" || state.status?.state !== "in_progress")) {
     historyPanel?.refreshCount();
@@ -1485,6 +1505,7 @@ async function toggleArrows() {
 }
 
 async function pushAnalysisOptions() {
+  if (!shouldPollServerEngine()) return;
   try {
     const result = await call("set_analysis_options", {
       enabled: app.engineMode === "server_native" && Boolean(app.evalVisible || app.arrowsEnabled),
@@ -1505,6 +1526,7 @@ async function pushAnalysisOptions() {
 }
 
 function pollSoon(delay = 80) {
+  if (!shouldPollServerEngine()) return;
   window.setTimeout(() => pollEngine(), delay);
 }
 
@@ -1569,6 +1591,10 @@ function enginePollDelay() {
 }
 
 function scheduleEnginePoll() {
+  if (!shouldPollServerEngine()) {
+    stopEnginePolling();
+    return;
+  }
   window.clearTimeout(app.pollTimer);
   app.pollTimer = window.setTimeout(async () => {
     await pollEngine();
@@ -1577,14 +1603,77 @@ function scheduleEnginePoll() {
 }
 
 function startEnginePolling() {
-  if (app.pollTimer) return;
+  if (!shouldPollServerEngine() || app.pollTimer) return;
   scheduleEnginePoll();
   pollEngine();
 }
 
-/** Push stream in browser mode: poll at once when the server says state moved. */
+function stopEnginePolling() {
+  if (app.pollTimer) {
+    window.clearTimeout(app.pollTimer);
+    app.pollTimer = null;
+  }
+}
+
+let roomRefreshQueued = false;
+
+async function refreshRoomState() {
+  if (!app.game || app.pendingPromotion) return;
+  if (app.roomRefreshBusy || app.busy || app.navigating) {
+    roomRefreshQueued = true;
+    return;
+  }
+  app.roomRefreshBusy = true;
+  try {
+    const state = await call("get_game_state");
+    if (!state) return;
+    const fingerprint = stateFingerprint(state);
+    if (fingerprint !== app.stateFingerprint) {
+      const previous = app.game;
+      applyState(state);
+      if (
+        previous &&
+        state.game_id === previous.game_id &&
+        state.total_plies > previous.total_plies &&
+        state.last_move
+      ) {
+        sound.move(state.last_move, state.status);
+      }
+      announceOutcome(previous, state);
+    } else if (app.game) {
+      app.game.clocks = state.clocks || app.game.clocks;
+      anchorClock(app.game);
+      renderClocks(app.game, app.orientation, refs.players);
+    }
+  } catch (error) {
+    console.warn("Room refresh failed", error);
+  } finally {
+    app.roomRefreshBusy = false;
+    if (roomRefreshQueued) {
+      roomRefreshQueued = false;
+      window.setTimeout(() => refreshRoomState(), 40);
+    }
+  }
+}
+
+function syncRoomSocket(game) {
+  if (!usesRoomWebSocket()) return;
+  const nextRoomId = game?.room?.room_id ? String(game.room.room_id) : "";
+  if (nextRoomId === app.roomSocketId) return;
+  if (app.roomSocketOff) {
+    app.roomSocketOff();
+    app.roomSocketOff = null;
+  }
+  app.roomSocketId = nextRoomId;
+  if (!nextRoomId) return;
+  app.roomSocketOff = subscribeRoom(nextRoomId, () => {
+    refreshRoomState();
+  });
+}
+
+/** Push stream in legacy HTTP mode: poll at once when the server says state moved. */
 function startEventStream() {
-  if (app.eventStreamOff) return;
+  if (usesRoomWebSocket() || app.eventStreamOff) return;
   app.eventStreamOff = subscribeEvents(() => pollSoon(20), {
     onExpired: async () => {
       app.eventStreamOff = null;
@@ -1606,7 +1695,7 @@ function startEventStream() {
   });
 }
 
-/** 100 ms local interpolation; when the active clock reaches zero, poll at once. */
+/** 100 ms local interpolation; when the active clock reaches zero, settle at once. */
 function startClockTicker() {
   if (app.clockTimer) return;
   app.clockTimer = window.setInterval(() => {
@@ -1619,7 +1708,11 @@ function startClockTicker() {
     const key = `${game.game_id}:${game.revision}:${game.ply}`;
     if (app.clockZeroKey === key) return;
     app.clockZeroKey = key;
-    pollEngine();
+    if (shouldPollServerEngine()) {
+      pollEngine();
+    } else {
+      refreshRoomState();
+    }
   }, 100);
 }
 
@@ -2181,9 +2274,13 @@ async function bootstrap() {
     if (sharedRoom) await joinRoom(sharedRoom);
     historyPanel?.refreshCount();
     bridgeStatus("ready", info);
-    await pushAnalysisOptions();
-    startEnginePolling();
-    startEventStream();
+    if (shouldPollServerEngine()) {
+      await pushAnalysisOptions();
+      startEnginePolling();
+    }
+    if (!usesRoomWebSocket()) {
+      startEventStream();
+    }
     startClockTicker();
 
     if (refs.bootError) refs.bootError.hidden = true;

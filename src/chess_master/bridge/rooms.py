@@ -180,8 +180,24 @@ class RoomManager:
     def get_room(self, room_id: str | None) -> Room | None:
         if not room_id:
             return None
+        code = str(room_id).strip().lower()
+        if not code:
+            return None
         with self.lock:
-            return self._rooms.get(str(room_id))
+            return self._rooms.get(code)
+
+    @property
+    def room_count(self) -> int:
+        with self.lock:
+            return len(self._rooms)
+
+    def prune_expired(self) -> int:
+        """Evict rooms that have been idle past ``idle_ttl``."""
+
+        with self.lock:
+            before = len(self._rooms)
+            self._prune(self._clock())
+            return before - len(self._rooms)
 
     def touch(self, room: Room) -> None:
         with self.lock:

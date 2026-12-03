@@ -145,6 +145,45 @@ class SessionManager:
     def store(self) -> GameStore:
         return self._store
 
+    @property
+    def rooms(self) -> RoomManager:
+        return self._rooms
+
+    def peek(
+        self,
+        session_id: str,
+        client_id: str | None = None,
+    ) -> ChessMasterApi | None:
+        """Return an existing session API without creating a new entry."""
+
+        if not is_valid_session_id(session_id):
+            raise ValueError("Invalid session id.")
+        key = str(session_id).strip()
+        raw_client = (client_id or "").strip() if isinstance(client_id, str) else ""
+        if self._public_web and raw_client:
+            if not is_valid_client_id(raw_client) or raw_client.lower() == "local":
+                raise ValueError("Invalid client id.")
+        client = raw_client if is_valid_client_id(raw_client) else None
+        with self._lock:
+            now = self._clock()
+            self._evict(now)
+            entry = self._entries.get(key)
+            if entry is None:
+                return None
+            if client is not None:
+                entry.api._bind_client(client)
+            entry.last_used = now
+            self._entries.move_to_end(key)
+            return entry.api
+
+    def prune_expired(self) -> int:
+        """Evict idle sessions past ``idle_ttl`` and return the number dropped."""
+
+        with self._lock:
+            before = len(self._entries)
+            self._evict(self._clock())
+            return before - len(self._entries)
+
     def api_for(
         self,
         session_id: str,

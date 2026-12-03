@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from collections.abc import Mapping, Sequence
@@ -52,7 +53,7 @@ from chess_master.analysis.review import (
     run_game_review,
     search_results_from_payload,
 )
-from chess_master.analysis.winprob import model_info
+from chess_master.analysis.winprob import WINPROB_VERSION, model_info
 from chess_master.bridge.rooms import Room, RoomManager
 from chess_master.engine.clock import TIME_CONTROL_PRESETS
 from chess_master.engine.coordinator import EngineCoordinator
@@ -62,6 +63,7 @@ from chess_master.engine.errors import (
     InvalidInputError,
     InvalidModeError,
 )
+from chess_master.engine.fen import validate_fen
 from chess_master.engine.game import (
     DEFAULT_BOT_ELO,
     MAX_BOT_ELO,
@@ -84,7 +86,21 @@ __all__ = [
     "ChessMasterApi",
     "DEFAULT_PUBLIC_MAX_GAMES",
     "MAX_REVIEW_PLIES",
+    "build_api_info",
     "is_public_web_env",
+    "stateless_clear_game_archive",
+    "stateless_delete_archived_game",
+    "stateless_explore_openings",
+    "stateless_export_archive_pgn",
+    "stateless_export_pgn",
+    "stateless_get_api_info",
+    "stateless_get_drills",
+    "stateless_get_game_review",
+    "stateless_get_samples",
+    "stateless_initial_game_state",
+    "stateless_list_archived_games",
+    "stateless_search_openings",
+    "stateless_set_analysis_options",
 ]
 
 logger = logging.getLogger(__name__)
@@ -114,6 +130,103 @@ def _strip_client_id(record: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if record is None:
         return None
     return {key: value for key, value in record.items() if key != "client_id"}
+
+
+def _ok_envelope(data: Any) -> dict[str, Any]:
+    return {"ok": True, "data": data, "error": None}
+
+
+def _error_envelope(exc: ChessMasterError) -> dict[str, Any]:
+    return {"ok": False, "data": None, "error": exc.to_dict()}
+
+
+def _run_stateless(operation: Callable[[], Any]) -> dict[str, Any]:
+    try:
+        return _ok_envelope(operation())
+    except ChessMasterError as exc:
+        logger.info("API rejected request: %s (%s)", exc.message, exc.code)
+        return _error_envelope(exc)
+    except Exception:  # pragma: no cover - defensive boundary
+        logger.exception("Unexpected API failure")
+        return {
+            "ok": False,
+            "data": None,
+            "error": {
+                "code": "internal_error",
+                "message": "The chess backend hit an unexpected error.",
+            },
+        }
+
+
+def _db_info_payload(store: GameStore | None, *, public_web: bool) -> dict[str, Any]:
+    if store is None:
+        return {"size_bytes": 0} if public_web else {"path": "", "size_bytes": 0}
+    info = store.db_info()
+    if public_web:
+        return {"size_bytes": info.get("size_bytes", 0)}
+    return info
+
+
+def _sanitize_engine_payload(
+    engine_payload: Mapping[str, Any], *, public_web: bool
+) -> dict[str, Any]:
+    payload = dict(engine_payload)
+    if public_web:
+        for hidden_key in ("path", "candidates", "requested", "error"):
+            payload.pop(hidden_key, None)
+        payload["available"] = False
+        payload["configurable"] = False
+        payload["status"] = "disabled"
+        payload["source"] = "disabled"
+        payload["last_error"] = None
+        payload["message"] = (
+            "Server-side Stockfish is disabled in public web mode. Use browser WASM."
+        )
+        payload["note"] = (
+            "Server-side Stockfish is disabled in public web mode. Use browser WASM."
+        )
+    return payload
+
+
+def _parse_analysis_options(
+    options: Mapping[str, Any] | None, current: Mapping[str, Any]
+) -> dict[str, Any]:
+    if options is not None and not isinstance(options, Mapping):
+        raise InvalidInputError("Analysis options must be an object.")
+    merged = dict(current)
+    incoming = options or {}
+    if "enabled" in incoming:
+        if not isinstance(incoming["enabled"], bool):
+            raise InvalidInputError("Analysis enabled must be true or false.")
+        merged["enabled"] = incoming["enabled"]
+    if "arrows" in incoming:
+        if not isinstance(incoming["arrows"], bool):
+            raise InvalidInputError("Arrow enabled must be true or false.")
+        merged["arrows"] = incoming["arrows"]
+    if "depth" in incoming:
+        if isinstance(incoming["depth"], bool):
+            raise InvalidInputError("Analysis depth must be a number from 8 to 30.")
+        try:
+            depth = int(incoming["depth"])
+        except (TypeError, ValueError) as exc:
+            raise InvalidInputError("Analysis depth must be a number from 8 to 30.") from exc
+        if depth < 8 or depth > 30:
+            raise InvalidInputError(
+                "Analysis depth must be from 8 to 30.",
+                details={"depth": depth},
+            )
+        merged["depth"] = depth
+    if "multipv" in incoming:
+        if isinstance(incoming["multipv"], bool):
+            raise InvalidInputError("MultiPV must be from 1 to 5.")
+        try:
+            multipv = int(incoming["multipv"])
+        except (TypeError, ValueError) as exc:
+            raise InvalidInputError("MultiPV must be from 1 to 5.") from exc
+        if multipv < 1 or multipv > 5:
+            raise InvalidInputError("MultiPV must be from 1 to 5.", details={"multipv": multipv})
+        merged["multipv"] = multipv
+    return merged
 
 
 class _DisabledEngineWorker:
@@ -331,28 +444,10 @@ class ChessMasterApi:
         return self._room_view_ply
 
     def _db_info(self) -> dict[str, Any]:
-        info = self._store.db_info()
-        if self._public_web:
-            return {"size_bytes": info.get("size_bytes", 0)}
-        return info
+        return _db_info_payload(self._store, public_web=self._public_web)
 
     def _sanitize_engine_payload(self, engine_payload: Mapping[str, Any]) -> dict[str, Any]:
-        payload = dict(engine_payload)
-        if self._public_web:
-            for hidden_key in ("path", "candidates", "requested", "error"):
-                payload.pop(hidden_key, None)
-            payload["available"] = False
-            payload["configurable"] = False
-            payload["status"] = "disabled"
-            payload["source"] = "disabled"
-            payload["last_error"] = None
-            payload["message"] = (
-                "Server-side Stockfish is disabled in public web mode. Use browser WASM."
-            )
-            payload["note"] = (
-                "Server-side Stockfish is disabled in public web mode. Use browser WASM."
-            )
-        return payload
+        return _sanitize_engine_payload(engine_payload, public_web=self._public_web)
 
     # -- engine orchestration -------------------------------------------
     def _sync_engine(self) -> None:
@@ -858,37 +953,9 @@ class ChessMasterApi:
         """Persist eval bar / best-move hint preferences and reschedule."""
 
         def operation() -> dict[str, Any]:
-            if options is not None and not isinstance(options, Mapping):
-                raise InvalidInputError("Analysis options must be an object.")
-            incoming = options or {}
-            if "enabled" in incoming:
-                if not isinstance(incoming["enabled"], bool):
-                    raise InvalidInputError("Analysis enabled must be true or false.")
-                self._analysis_options["enabled"] = incoming["enabled"]
-            if "arrows" in incoming:
-                if not isinstance(incoming["arrows"], bool):
-                    raise InvalidInputError("Arrow enabled must be true or false.")
-                self._analysis_options["arrows"] = incoming["arrows"]
-            if "depth" in incoming:
-                try:
-                    depth = int(incoming["depth"])
-                except (TypeError, ValueError) as exc:
-                    raise InvalidInputError("Analysis depth must be a number from 8 to 30.") from exc
-                if depth < 8 or depth > 30:
-                    raise InvalidInputError(
-                        "Analysis depth must be from 8 to 30.",
-                        details={"depth": depth},
-                    )
-                self._analysis_options["depth"] = depth
-            if "multipv" in incoming:
-                try:
-                    multipv = int(incoming["multipv"])
-                except (TypeError, ValueError) as exc:
-                    raise InvalidInputError("MultiPV must be from 1 to 5.") from exc
-                if multipv < 1 or multipv > 5:
-                    raise InvalidInputError("MultiPV must be from 1 to 5.", details={"multipv": multipv})
-                self._analysis_options["multipv"] = multipv
-
+            self._analysis_options = _parse_analysis_options(
+                options, self._analysis_options
+            )
             self._polling_started = True
             self._sync_engine()
             state = self._compose_state()
@@ -1259,36 +1326,17 @@ class ChessMasterApi:
     ) -> dict[str, Any]:
         """Return archived games, aggregate stats and database details."""
 
-        def operation() -> dict[str, Any]:
-            if isinstance(limit, bool) or isinstance(offset, bool):
-                raise InvalidInputError("Archive paging values must be whole numbers.")
-            try:
-                clean_limit = int(limit)
-                clean_offset = int(offset)
-            except (TypeError, ValueError) as exc:
-                raise InvalidInputError(
-                    "Archive paging values must be whole numbers."
-                ) from exc
-            if mode is not None and not isinstance(mode, str):
-                raise InvalidInputError("Archive mode filter must be text.")
-            if query is not None and not isinstance(query, str):
-                raise InvalidInputError("Archive search must be text.")
-            games, total = self._store.list_games(
-                limit=clean_limit,
-                offset=clean_offset,
-                mode=mode or None,
-                query=query or None,
-                client_id=self._client_id,
+        return self._execute(
+            lambda: _list_archived_games_data(
+                self._store,
+                self._client_id,
+                limit=limit,
+                offset=offset,
+                mode=mode,
+                query=query,
+                public_web=self._public_web,
             )
-            return {
-                "games": [_strip_client_id(game) for game in games],
-                "total": total,
-                "stats": self._store.stats(client_id=self._client_id),
-                "trend": self._store.history_trend(client_id=self._client_id),
-                "db_info": self._db_info(),
-            }
-
-        return self._execute(operation)
+        )
 
     def load_archived_game(self, game_id: str) -> dict[str, Any]:
         """Restore a saved game and, when present, its stored review report."""
@@ -1324,23 +1372,24 @@ class ChessMasterApi:
     def delete_archived_game(self, game_id: str) -> dict[str, Any]:
         """Delete one archived game; its review row cascades with it."""
 
-        def operation() -> dict[str, Any]:
-            if not isinstance(game_id, str) or not game_id.strip():
-                raise InvalidInputError("Choose an archived game to delete.")
-            deleted = self._store.delete_game(game_id.strip(), client_id=self._client_id)
-            return {
-                "deleted": deleted,
-                "game_id": game_id.strip(),
-                "db_info": self._db_info(),
-            }
-
-        return self._execute(operation)
+        return self._execute(
+            lambda: _delete_archived_game_data(
+                self._store,
+                self._client_id,
+                game_id,
+                public_web=self._public_web,
+            )
+        )
 
     def clear_game_archive(self) -> dict[str, Any]:
         """Delete every archived game and review for this client."""
 
         def operation() -> dict[str, Any]:
-            deleted = self._store.clear(client_id=self._client_id)
+            result = _clear_game_archive_data(
+                self._store,
+                self._client_id,
+                public_web=self._public_web,
+            )
             self._cleared_game_id = self._session.game_id
             self._saved_reviews.clear()
             self._saved_terminals.clear()
@@ -1359,135 +1408,33 @@ class ChessMasterApi:
                         str(status.get("state")),
                     )
                 )
-            return {
-                "deleted": deleted,
-                "stats": self._store.stats(client_id=self._client_id),
-                "db_info": self._db_info(),
-            }
+            return result
 
         return self._execute(operation)
 
     def export_archive_pgn(self, game_ids: Sequence[str] | None = None) -> dict[str, Any]:
         """Concatenate saved PGNs, for every game or a selected subset."""
 
-        def operation() -> dict[str, Any]:
-            if game_ids is not None:
-                if isinstance(game_ids, (str, bytes)) or not isinstance(game_ids, Sequence):
-                    raise InvalidInputError("Archive export expects a list of game ids.")
-                rows = self._store.get_games_by_ids(
-                    [str(game_id) for game_id in game_ids],
-                    client_id=self._client_id,
-                )
-            else:
-                rows, _ = self._store.list_games(
-                    limit=500, offset=0, client_id=self._client_id
-                )
-            blocks = [str(row["pgn"]).strip() for row in rows if row and row.get("pgn")]
-            stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
-            return {
-                "pgn": "\n\n".join(blocks),
-                "count": len(blocks),
-                "filename": f"chess-master-archive-{stamp}.pgn",
-            }
-
-        return self._execute(operation)
+        return self._execute(
+            lambda: _export_archive_pgn_data(
+                self._store,
+                self._client_id,
+                game_ids=game_ids,
+            )
+        )
 
     # -- metadata --------------------------------------------------------
     def get_api_info(self) -> dict[str, Any]:
         """Describe the bridge, its phase and the approved analysis model."""
 
         return self._execute(
-            lambda: {
-                "name": "Chess Master",
-                "version": __version__,
-                "phase": self.PHASE,
-                "feature_phase": 6,
-                "schema_version": 4,
-                "modes": list(VALID_MODES),
-                "methods": [
-                    "new_game",
-                    "reset_game",
-                    "load_pgn",
-                    "load_fen",
-                    "make_move",
-                    "navigate_ply",
-                    "get_game_state",
-                    "export_pgn",
-                    "get_api_info",
-                    "get_samples",
-                    "get_drills",
-                    "start_drill",
-                    "engine_poll",
-                    "set_analysis_options",
-                    "configure_engine_path",
-                    "get_engine_status",
-                    "start_game_review",
-                    "cancel_game_review",
-                    "get_game_review",
-                    "prepare_client_review",
-                    "find_review_confirm_positions",
-                    "complete_client_review",
-                    "save_current_game",
-                    "list_archived_games",
-                    "load_archived_game",
-                    "delete_archived_game",
-                    "clear_game_archive",
-                    "export_archive_pgn",
-                    "get_opening_explorer",
-                    "search_openings",
-                    "create_room",
-                    "join_room",
-                    "rematch_room",
-                    "resign_game",
-                    "offer_or_accept_draw",
-                ],
-                "capabilities": {
-                    "pass_and_play": True,
-                    "stockfish": True,
-                    "pgn": True,
-                    "fen": True,
-                    "drawable_arrows": True,
-                    "engine": True,
-                    "live_evaluation": True,
-                    "best_move_arrows": True,
-                    "multi_pv": True,
-                    "public_web": self._public_web,
-                    "engine_path_config": not self._public_web,
-                    "server_engine": not self._public_web,
-                    "game_review": True,
-                    "client_review": True,
-                    "client_wasm": True,
-                    "review_presets": list(REVIEW_PRESETS),
-                    "clocks": True,
-                    "time_controls": list(TIME_CONTROL_PRESETS),
-                    "sound": True,
-                    "archive": True,
-                    "retry_mistake": True,
-                    "history_dashboard": True,
-                    "opening_explorer": True,
-                    "board_themes": True,
-                    "review_export": True,
-                    "board_editor": True,
-                    "drills": True,
-                    "online_rooms": True,
-                    "resign": True,
-                    "draw_offers": True,
-                    "rematch": True,
-                },
-                "archive": {"db_info": self._db_info()},
-                "analysis": model_info(),
-                "engine": self._sanitize_engine_payload(
-                    self._engine.engine_payload(self._session)
-                ),
-                "analysis_options": dict(self._analysis_options),
-                "elo": {
-                    "min": MIN_BOT_ELO,
-                    "max": MAX_BOT_ELO,
-                    "default": DEFAULT_BOT_ELO,
-                    "presets": list(ELO_PRESETS),
-                    "limit_strength_min": 1320,
-                },
-            }
+            lambda: build_api_info(
+                public_web=self._public_web,
+                store=self._store,
+                engine_payload=self._engine.engine_payload(self._session),
+                analysis_options=self._analysis_options,
+                phase=self.PHASE,
+            )
         )
 
     def get_samples(self) -> dict[str, Any]:
@@ -1498,11 +1445,7 @@ class ChessMasterApi:
     def get_drills(self) -> dict[str, Any]:
         """Curated endgame/tactical practice positions."""
 
-        def operation() -> dict[str, Any]:
-            drills = drills_payload()
-            return {"drills": drills, "count": len(drills)}
-
-        return self._execute(operation)
+        return self._execute(_drills_data)
 
     # -- opening explorer -------------------------------------------------
     def get_opening_explorer(self) -> dict[str, Any]:
@@ -1522,25 +1465,11 @@ class ChessMasterApi:
     ) -> dict[str, Any]:
         """Search the bundled ECO dictionary by name fragment or ECO code."""
 
-        def operation() -> dict[str, Any]:
-            if query is not None and not isinstance(query, str):
-                raise InvalidInputError("Opening search text must be text.")
-            if eco_prefix is not None and not isinstance(eco_prefix, str):
-                raise InvalidInputError("ECO code must be text.")
-            if isinstance(limit, bool):
-                raise InvalidInputError("Opening search limit must be a whole number.")
-            try:
-                clean_limit = int(limit)
-            except (TypeError, ValueError) as exc:
-                raise InvalidInputError("Opening search limit must be a whole number.") from exc
-            results = get_default_book().search_openings(
-                query=query or "",
-                eco_prefix=eco_prefix or "",
-                limit=max(1, min(clean_limit, 200)),
+        return self._execute(
+            lambda: _search_openings_data(
+                query=query, eco_prefix=eco_prefix, limit=limit
             )
-            return {"openings": results, "count": len(results)}
-
-        return self._execute(operation)
+        )
 
     def _shutdown(self) -> None:
         """Stop the engine worker.  Private so it is not exposed over HTTP."""
@@ -1553,6 +1482,480 @@ class ChessMasterApi:
         """Release a pooled web session; the shared worker and archive stay alive."""
 
         self._engine.detach()
+
+
+def _default_engine_payload(*, public_web: bool, worker: Any | None = None) -> dict[str, Any]:
+    if public_web:
+        status = _DisabledEngineWorker().status_payload()
+        note = "Server-side Stockfish is disabled in public web mode. Use browser WASM."
+        configurable = False
+    elif worker is not None:
+        status = worker.status_payload()
+        available = bool(status.get("available"))
+        note = (
+            status.get("message")
+            or ("One engine process, one owner thread." if available else "Stockfish was not found.")
+        )
+        configurable = True
+    else:
+        from chess_master.engine.stockfish import discover_engine
+
+        discovery = discover_engine()
+        status = discovery.to_dict()
+        status["jobs"] = {"queued": 0, "running": None}
+        status["cache"] = {"entries": 0, "max_entries": 256, "hits": 0, "misses": 0}
+        note = (
+            status.get("message")
+            or ("One engine process, one owner thread." if discovery.available else "Stockfish was not found.")
+        )
+        configurable = True
+
+    payload = {
+        **status,
+        "enabled": False,
+        "available": bool(status.get("available")) and not public_web,
+        "thinking": False,
+        "analysis": dict(_ANALYSIS_DEFAULTS),
+        "player_color": None,
+        "bot_color": None,
+        "bot_elo": None,
+        "bot_pace": None,
+        "bot": None,
+        "orientation": "white",
+        "configurable": configurable,
+        "note": note,
+    }
+    return _sanitize_engine_payload(payload, public_web=public_web)
+
+
+def _default_evaluation_payload(
+    state: Mapping[str, Any], *, public_web: bool
+) -> dict[str, Any]:
+    evaluation = dict(state.get("evaluation") or {})
+    evaluation["available"] = False
+    evaluation["enabled"] = False
+    evaluation["arrows"] = False
+    evaluation["bars"] = False
+    evaluation["thinking"] = False
+    evaluation["model"] = "lichess-logistic"
+    evaluation["model_version"] = WINPROB_VERSION
+    return evaluation
+
+
+def _idle_review_payload() -> dict[str, Any]:
+    return {
+        "available": False,
+        "status": "idle",
+        "signature": None,
+        "run_id": None,
+        "progress": {"done": 0, "total": 0, "phase": "idle", "percent": 0.0},
+        "summary": None,
+        "opening": None,
+        "error": None,
+        "reason": None,
+    }
+
+
+def _drills_data() -> dict[str, Any]:
+    drills = drills_payload()
+    return {"drills": drills, "count": len(drills)}
+
+
+def _list_archived_games_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    mode: str | None = None,
+    query: str | None = None,
+    public_web: bool = False,
+) -> dict[str, Any]:
+    if isinstance(limit, bool) or isinstance(offset, bool):
+        raise InvalidInputError("Archive paging values must be whole numbers.")
+    try:
+        clean_limit = int(limit)
+        clean_offset = int(offset)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("Archive paging values must be whole numbers.") from exc
+    if mode is not None and not isinstance(mode, str):
+        raise InvalidInputError("Archive mode filter must be text.")
+    if query is not None and not isinstance(query, str):
+        raise InvalidInputError("Archive search must be text.")
+    games, total = store.list_games(
+        limit=clean_limit,
+        offset=clean_offset,
+        mode=mode or None,
+        query=query or None,
+        client_id=client_id,
+    )
+    return {
+        "games": [_strip_client_id(game) for game in games],
+        "total": total,
+        "stats": store.stats(client_id=client_id),
+        "trend": store.history_trend(client_id=client_id),
+        "db_info": _db_info_payload(store, public_web=public_web),
+    }
+
+
+def _delete_archived_game_data(
+    store: GameStore,
+    client_id: str,
+    game_id: str,
+    *,
+    public_web: bool = False,
+) -> dict[str, Any]:
+    if not isinstance(game_id, str) or not game_id.strip():
+        raise InvalidInputError("Choose an archived game to delete.")
+    deleted = store.delete_game(game_id.strip(), client_id=client_id)
+    return {
+        "deleted": deleted,
+        "game_id": game_id.strip(),
+        "db_info": _db_info_payload(store, public_web=public_web),
+    }
+
+
+def _clear_game_archive_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    public_web: bool = False,
+) -> dict[str, Any]:
+    deleted = store.clear(client_id=client_id)
+    return {
+        "deleted": deleted,
+        "stats": store.stats(client_id=client_id),
+        "db_info": _db_info_payload(store, public_web=public_web),
+    }
+
+
+def _export_archive_pgn_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    game_ids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    if game_ids is not None:
+        if isinstance(game_ids, (str, bytes)) or not isinstance(game_ids, Sequence):
+            raise InvalidInputError("Archive export expects a list of game ids.")
+        rows = store.get_games_by_ids(
+            [str(game_id) for game_id in game_ids],
+            client_id=client_id,
+        )
+    else:
+        rows, _ = store.list_games(limit=500, offset=0, client_id=client_id)
+    blocks = [str(row["pgn"]).strip() for row in rows if row and row.get("pgn")]
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+    return {
+        "pgn": "\n\n".join(blocks),
+        "count": len(blocks),
+        "filename": f"chess-master-archive-{stamp}.pgn",
+    }
+
+
+def _search_openings_data(
+    query: str = "", eco_prefix: str = "", limit: int = 40
+) -> dict[str, Any]:
+    if query is not None and not isinstance(query, str):
+        raise InvalidInputError("Opening search text must be text.")
+    if eco_prefix is not None and not isinstance(eco_prefix, str):
+        raise InvalidInputError("ECO code must be text.")
+    if isinstance(limit, bool):
+        raise InvalidInputError("Opening search limit must be a whole number.")
+    try:
+        clean_limit = int(limit)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("Opening search limit must be a whole number.") from exc
+    results = get_default_book().search_openings(
+        query=query or "",
+        eco_prefix=eco_prefix or "",
+        limit=max(1, min(clean_limit, 200)),
+    )
+    return {"openings": results, "count": len(results)}
+
+
+def build_api_info(
+    *,
+    public_web: bool,
+    store: GameStore | None = None,
+    worker: Any | None = None,
+    engine_payload: Mapping[str, Any] | None = None,
+    analysis_options: Mapping[str, Any] | None = None,
+    phase: int = ChessMasterApi.PHASE,
+    room_websocket: bool = False,
+    stateless_get: bool = False,
+) -> dict[str, Any]:
+    """Build the authoritative API metadata payload without needing a live session."""
+
+    resolved_engine = (
+        _sanitize_engine_payload(engine_payload, public_web=public_web)
+        if engine_payload is not None
+        else _default_engine_payload(public_web=public_web, worker=worker)
+    )
+    return {
+        "name": "Chess Master",
+        "version": __version__,
+        "phase": phase,
+        "feature_phase": 6,
+        "schema_version": 4,
+        "modes": list(VALID_MODES),
+        "methods": [
+            "new_game",
+            "reset_game",
+            "load_pgn",
+            "load_fen",
+            "make_move",
+            "navigate_ply",
+            "get_game_state",
+            "export_pgn",
+            "get_api_info",
+            "get_samples",
+            "get_drills",
+            "start_drill",
+            "engine_poll",
+            "set_analysis_options",
+            "configure_engine_path",
+            "get_engine_status",
+            "start_game_review",
+            "cancel_game_review",
+            "get_game_review",
+            "prepare_client_review",
+            "find_review_confirm_positions",
+            "complete_client_review",
+            "save_current_game",
+            "list_archived_games",
+            "load_archived_game",
+            "delete_archived_game",
+            "clear_game_archive",
+            "export_archive_pgn",
+            "get_opening_explorer",
+            "search_openings",
+            "create_room",
+            "join_room",
+            "rematch_room",
+            "resign_game",
+            "offer_or_accept_draw",
+        ],
+        "capabilities": {
+            "pass_and_play": True,
+            "stockfish": True,
+            "pgn": True,
+            "fen": True,
+            "drawable_arrows": True,
+            "engine": True,
+            "live_evaluation": True,
+            "best_move_arrows": True,
+            "multi_pv": True,
+            "public_web": public_web,
+            "engine_path_config": not public_web,
+            "server_engine": not public_web,
+            "game_review": True,
+            "client_review": True,
+            "client_wasm": True,
+            "review_presets": list(REVIEW_PRESETS),
+            "clocks": True,
+            "time_controls": list(TIME_CONTROL_PRESETS),
+            "sound": True,
+            "archive": True,
+            "retry_mistake": True,
+            "history_dashboard": True,
+            "opening_explorer": True,
+            "board_themes": True,
+            "review_export": True,
+            "board_editor": True,
+            "drills": True,
+            "online_rooms": True,
+            "resign": True,
+            "draw_offers": True,
+            "rematch": True,
+            "room_websocket": bool(room_websocket),
+            "stateless_get": bool(stateless_get),
+        },
+        "archive": {"db_info": _db_info_payload(store, public_web=public_web)},
+        "analysis": model_info(),
+        "engine": resolved_engine,
+        "analysis_options": dict(analysis_options or _ANALYSIS_DEFAULTS),
+        "elo": {
+            "min": MIN_BOT_ELO,
+            "max": MAX_BOT_ELO,
+            "default": DEFAULT_BOT_ELO,
+            "presets": list(ELO_PRESETS),
+            "limit_strength_min": 1320,
+        },
+    }
+
+
+def stateless_get_api_info(
+    *,
+    public_web: bool,
+    store: GameStore | None = None,
+    worker: Any | None = None,
+    room_websocket: bool = False,
+    stateless_get: bool = False,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: build_api_info(
+            public_web=public_web,
+            store=store,
+            worker=worker,
+            room_websocket=room_websocket,
+            stateless_get=stateless_get,
+        )
+    )
+
+
+def stateless_get_samples() -> dict[str, Any]:
+    return _run_stateless(lambda: {"samples": samples_payload()})
+
+
+def stateless_get_drills() -> dict[str, Any]:
+    return _run_stateless(_drills_data)
+
+
+def stateless_search_openings(
+    query: str = "", eco_prefix: str = "", limit: int = 40
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _search_openings_data(query=query, eco_prefix=eco_prefix, limit=limit)
+    )
+
+
+def stateless_explore_openings(
+    moves: Sequence[str] | str = (),
+    start_fen: str | None = None,
+) -> dict[str, Any]:
+    def operation() -> dict[str, Any]:
+        if isinstance(moves, str):
+            move_list = [
+                token.strip()
+                for token in re.split(r"[\s,]+", moves.strip())
+                if token.strip()
+            ]
+        elif isinstance(moves, Sequence):
+            move_list = [str(item).strip() for item in moves if str(item).strip()]
+        else:
+            raise InvalidInputError("Opening moves must be text or a move list.")
+        fen: str | None = None
+        if start_fen is not None:
+            if not isinstance(start_fen, str):
+                raise InvalidInputError("Starting FEN must be text.")
+            cleaned = start_fen.strip()
+            if cleaned:
+                fen = validate_fen(cleaned).fen()
+        return get_default_book().explore(move_list, fen)
+
+    return _run_stateless(operation)
+
+
+def stateless_initial_game_state(
+    *, public_web: bool, worker: Any | None = None
+) -> dict[str, Any]:
+    def operation() -> dict[str, Any]:
+        session = GameSession.new_game("pass_play")
+        state = session.to_state()
+        engine = _default_engine_payload(public_web=public_web, worker=worker)
+        engine["analysis"] = dict(_ANALYSIS_DEFAULTS)
+        engine["analysis"]["enabled"] = False
+        state["engine"] = engine
+        state["evaluation"] = _default_evaluation_payload(state, public_web=public_web)
+        state["review"] = _idle_review_payload()
+        state["room"] = None
+        return state
+
+    return _run_stateless(operation)
+
+
+def stateless_set_analysis_options(
+    options: Mapping[str, Any] | None = None,
+    *,
+    public_web: bool = True,
+    worker: Any | None = None,
+) -> dict[str, Any]:
+    def operation() -> dict[str, Any]:
+        merged = _parse_analysis_options(options, _ANALYSIS_DEFAULTS)
+        state = GameSession.new_game("pass_play").to_state()
+        engine = _default_engine_payload(public_web=public_web, worker=worker)
+        engine["analysis"] = dict(merged)
+        engine["analysis"]["enabled"] = False
+        evaluation = _default_evaluation_payload(state, public_web=public_web)
+        return {
+            "options": merged,
+            "evaluation": evaluation,
+            "engine": engine,
+        }
+
+    return _run_stateless(operation)
+
+
+def stateless_list_archived_games(
+    store: GameStore,
+    client_id: str,
+    limit: int = 50,
+    offset: int = 0,
+    mode: str | None = None,
+    query: str | None = None,
+    *,
+    public_web: bool = False,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _list_archived_games_data(
+            store,
+            client_id,
+            limit=limit,
+            offset=offset,
+            mode=mode,
+            query=query,
+            public_web=public_web,
+        )
+    )
+
+
+def stateless_delete_archived_game(
+    store: GameStore,
+    client_id: str,
+    game_id: str,
+    *,
+    public_web: bool = False,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _delete_archived_game_data(
+            store, client_id, game_id, public_web=public_web
+        )
+    )
+
+
+def stateless_clear_game_archive(
+    store: GameStore,
+    client_id: str,
+    *,
+    public_web: bool = False,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _clear_game_archive_data(store, client_id, public_web=public_web)
+    )
+
+
+def stateless_export_archive_pgn(
+    store: GameStore,
+    client_id: str,
+    game_ids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _export_archive_pgn_data(store, client_id, game_ids=game_ids)
+    )
+
+
+def stateless_export_pgn() -> dict[str, Any]:
+    return _run_stateless(lambda: GameSession.new_game("pass_play").export_pgn())
+
+
+def stateless_get_game_review(full: bool = True) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: {
+            "review": _idle_review_payload(),
+            "report": None,
+        }
+    )
 
 
 def _grade_client_review(

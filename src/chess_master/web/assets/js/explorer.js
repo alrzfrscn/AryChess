@@ -2,9 +2,9 @@
  * Chess facts come from the bundled trie through the bridge; this module only
  * renders them and turns a click into a board move or a study line. */
 
-import { call } from "./api.js";
+import { bridgeMode, call, getJson } from "./api.js";
 import { Chess } from "../vendor/chess.js/chess.js";
-import { canHumanMove } from "./state.js";
+import { app, canHumanMove } from "./state.js";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -101,10 +101,32 @@ export class OpeningExplorer {
     this.refresh();
   }
 
+  usesStatelessGet() {
+    return bridgeMode() === "http" && Boolean(app.apiInfo?.capabilities?.stateless_get);
+  }
+
   async refresh() {
     const token = ++this.token;
     try {
-      const data = await call("get_opening_explorer");
+      let data;
+      if (this.usesStatelessGet()) {
+        const params = new URLSearchParams();
+        const moves = this.prefix().join(" ");
+        if (moves) params.set("moves", moves);
+        if (this.game?.start_fen) params.set("start_fen", this.game.start_fen);
+        const query = params.toString();
+        try {
+          data = await getJson(query ? `/api/openings/explore?${query}` : "/api/openings/explore");
+        } catch (error) {
+          if (error && error.status === 404) {
+            data = await call("get_opening_explorer");
+          } else {
+            throw error;
+          }
+        }
+      } else {
+        data = await call("get_opening_explorer");
+      }
       if (token !== this.token) return;
       this.data = data || null;
       this.render();
@@ -170,7 +192,21 @@ export class OpeningExplorer {
     }
     const token = ++this.searchToken;
     try {
-      const data = await call("search_openings", query, "", 30);
+      let data;
+      if (this.usesStatelessGet()) {
+        const params = new URLSearchParams({ q: query, eco: "", limit: "30" });
+        try {
+          data = await getJson(`/api/openings/search?${params.toString()}`);
+        } catch (error) {
+          if (error && error.status === 404) {
+            data = await call("search_openings", query, "", 30);
+          } else {
+            throw error;
+          }
+        }
+      } else {
+        data = await call("search_openings", query, "", 30);
+      }
       if (token !== this.searchToken) return;
       this.renderResults(data?.openings || []);
     } catch (error) {

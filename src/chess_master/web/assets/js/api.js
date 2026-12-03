@@ -169,6 +169,32 @@ function unwrap(payload) {
   });
 }
 
+const STATELESS_GET_ROUTES = {
+  get_api_info: "/api/info",
+  get_samples: "/api/samples",
+  get_drills: "/api/drills",
+};
+
+/**
+ * Perform a stateless GET request returning JSON using the standard API envelope.
+ */
+export async function getJson(path) {
+  const response = await fetch(path, {
+    method: "GET",
+    headers: sessionHeaders({ Accept: "application/json" }),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const error = new ChessMasterError({
+      code: "http_error",
+      message: `The local API returned HTTP ${response.status}.`,
+    });
+    error.status = response.status;
+    throw error;
+  }
+  return unwrap(await response.json());
+}
+
 async function httpCall(method, args) {
   const response = await fetch(`/api/${encodeURIComponent(method)}`, {
     method: "POST",
@@ -177,10 +203,12 @@ async function httpCall(method, args) {
     cache: "no-store",
   });
   if (!response.ok) {
-    throw new ChessMasterError({
+    const error = new ChessMasterError({
       code: "http_error",
       message: `The local API returned HTTP ${response.status}.`,
     });
+    error.status = response.status;
+    throw error;
   }
   return unwrap(await response.json());
 }
@@ -205,6 +233,16 @@ export async function call(method, ...args) {
   }
 
   if (bridge.mode === "http" || !isDesktop) {
+    if (Object.hasOwn(STATELESS_GET_ROUTES, method) && args.length === 0) {
+      try {
+        return await getJson(STATELESS_GET_ROUTES[method]);
+      } catch (error) {
+        if (error && error.status === 404) {
+          return httpCall(method, args);
+        }
+        throw error;
+      }
+    }
     return httpCall(method, args);
   }
 
@@ -261,6 +299,100 @@ export function subscribeEvents(handler, { onExpired } = {}) {
     }
   });
   return () => source.close();
+}
+
+/**
+ * Subscribe to event-driven WebSocket updates for an online room.
+ * Automatically reconnects with exponential backoff (1s -> 2s -> 4s -> max 15s)
+ * unless explicitly unsubscribed or closed as missing/forbidden (4404 / 4403).
+ */
+export function subscribeRoom(roomId, onUpdate) {
+  if (!roomId || bridge.mode !== "http" || typeof window.WebSocket !== "function") {
+    return () => {};
+  }
+
+  let closed = false;
+  let socket = null;
+  let retryTimer = null;
+  let delayMs = 1000;
+  let openedOnce = false;
+
+  const connectSocket = () => {
+    if (closed) return;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${protocol}//${window.location.host}/ws/room/${encodeURIComponent(roomId)}`;
+    try {
+      socket = new window.WebSocket(url);
+    } catch {
+      const wait = delayMs;
+      delayMs = Math.min(15000, delayMs * 2);
+      retryTimer = window.setTimeout(connectSocket, wait);
+      return;
+    }
+
+    socket.onopen = () => {
+      delayMs = 1000;
+      if (openedOnce && typeof onUpdate === "function") {
+        onUpdate({ type: "reconnected", room_id: roomId });
+      }
+      openedOnce = true;
+    };
+
+    socket.onmessage = (event) => {
+      let msg = null;
+      try {
+        msg = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "ping") {
+        if (socket && socket.readyState === window.WebSocket.OPEN) {
+          try {
+            socket.send(JSON.stringify({ type: "pong" }));
+          } catch {
+            // Ignore send failures; onclose handles reconnects.
+          }
+        }
+        return;
+      }
+      if (msg.type === "room_update" && typeof onUpdate === "function") {
+        onUpdate(msg);
+      }
+    };
+
+    socket.onclose = (event) => {
+      socket = null;
+      if (closed || event?.code === 4404 || event?.code === 4403) {
+        return;
+      }
+      const wait = delayMs;
+      delayMs = Math.min(15000, delayMs * 2);
+      retryTimer = window.setTimeout(connectSocket, wait);
+    };
+
+    socket.onerror = () => {
+      // onclose triggers the exponential-backoff reconnect.
+    };
+  };
+
+  connectSocket();
+
+  return () => {
+    closed = true;
+    if (retryTimer !== null) {
+      window.clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+    if (socket) {
+      try {
+        socket.close(1000, "Unsubscribed");
+      } catch {
+        // Ignore teardown errors.
+      }
+      socket = null;
+    }
+  };
 }
 
 /** The archived game id a share link pointed at, if any. */
