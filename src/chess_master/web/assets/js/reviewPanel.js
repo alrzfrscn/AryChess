@@ -161,6 +161,11 @@ function bookGlyph() {
   return node;
 }
 
+function gameLineKey(game) {
+  if (!game) return "";
+  return `${game.game_id || ""}|${game.start_fen || ""}|${(game.moves || []).map((m) => m.uci).join(",")}`;
+}
+
 export class ReviewPanel {
   constructor({ onNavigate, onPreview, onSceneChange, onRetryChange, wasm = null, isClientEngine = () => false } = {}) {
     this.onNavigate = onNavigate || (() => {});
@@ -171,9 +176,11 @@ export class ReviewPanel {
     this.isClientEngine = isClientEngine;
     this.clientActive = false;
     this.clientCancelled = false;
+    this.clientRunId = 0;
     this.clientReview = null;
     this.game = null;
     this.gameId = null;
+    this.lineKey = "";
     this.preset = "standard";
     this.review = null;
     this.report = null;
@@ -318,17 +325,18 @@ export class ReviewPanel {
   }
 
   setGame(game) {
-    const changed = this.gameId !== (game?.game_id || null);
+    const nextLineKey = gameLineKey(game);
+    const changed = this.gameId !== (game?.game_id || null) || this.lineKey !== nextLineKey;
     const plyChanged = Boolean(this.game && game && this.game.ply !== game.ply);
     this.game = game;
     this.gameId = game?.game_id || null;
+    this.lineKey = nextLineKey;
     if (changed && this.clientActive) {
       this.clientCancelled = true;
+      this.clientActive = false;
       this.wasm?.stop();
     }
     if (changed) {
-      this.clientActive = false;
-      this.clientCancelled = false;
       this.resetLocal();
     } else if (this.preview && plyChanged) {
       // Main move-list navigation always leaves the temporary PV sandbox.
@@ -1989,13 +1997,18 @@ export class ReviewPanel {
     const evals = {};
     const confirmEvals = {};
     const activeGameId = this.gameId;
+    const activeLineKey = this.lineKey;
+    const runId = ++this.clientRunId;
     const tick = (patch) => this.setClientReview({ ...review, ...patch });
     const cancelled = () => {
-      if (this.clientCancelled) throw new Error("Review cancelled.");
+      if (this.clientCancelled || this.lineKey !== activeLineKey || this.clientRunId !== runId) {
+        throw new Error("Review cancelled.");
+      }
     };
 
     try {
       const plan = await call("prepare_client_review", this.preset, { use_book: true });
+      cancelled();
       const terminals = new Set(plan.terminal_positions || []);
       const positions = (plan.needed_positions || []).filter((index) => !terminals.has(index));
       let total = Math.max(1, positions.length);
@@ -2024,8 +2037,9 @@ export class ReviewPanel {
         "find_review_confirm_positions",
         this.preset,
         evals,
-        { use_book: true },
+        { use_book: true, expected_signature: plan.signature },
       );
+      cancelled();
       const pending = (confirmation.positions || []).filter((item) => !terminals.has(item.index));
       if (pending.length) {
         total += pending.length;
@@ -2054,7 +2068,9 @@ export class ReviewPanel {
       const result = await call("complete_client_review", this.preset, evals, {
         use_book: true,
         confirm_evals: confirmEvals,
+        expected_signature: plan.signature,
       });
+      cancelled();
       this.clientActive = false;
       this.report = result.report || null;
       this.loadedSignature = result.review?.signature || result.report?.signature || null;
@@ -2068,8 +2084,9 @@ export class ReviewPanel {
       });
     } catch (error) {
       this.clientActive = false;
-      const cancelledRun = this.clientCancelled;
-      if (this.gameId === activeGameId) {
+      const lineChanged = this.lineKey !== activeLineKey || this.clientRunId !== runId;
+      const cancelledRun = this.clientCancelled || lineChanged;
+      if (!lineChanged && this.gameId === activeGameId) {
         this.setClientReview({
           ...review,
           status: cancelledRun ? "cancelled" : "failed",
@@ -2086,10 +2103,12 @@ export class ReviewPanel {
         });
       }
     } finally {
-      this.busy = false;
-      this.clientCancelled = false;
-      if (this.refs.run) this.refs.run.disabled = false;
-      this.render();
+      if (this.clientRunId === runId) {
+        this.busy = false;
+        this.clientCancelled = false;
+        if (this.refs.run) this.refs.run.disabled = false;
+        this.render();
+      }
     }
   }
 

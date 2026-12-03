@@ -8,7 +8,8 @@
     "vendor": "node scripts/sync_vendor.mjs",
     "css": "tailwindcss -i src/chess_master/web/src/styles.css -o src/chess_master/web/assets/css/app.css --minify",
     "build": "npm run vendor && npm run css",
-    "watch": "tailwindcss -i src/chess_master/web/src/styles.css -o src/chess_master/web/assets/css/app.css --watch"
+    "watch": "tailwindcss -i src/chess_master/web/src/styles.css -o src/chess_master/web/assets/css/app.css --watch",
+    "test:js": "node --test tests/js/*.mjs"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.1.0",

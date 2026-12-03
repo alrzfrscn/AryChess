@@ -80,9 +80,10 @@ function reviewPill(summary, tone) {
 }
 
 export class HistoryPanel {
-  constructor({ onOpen, notify = toast } = {}) {
+  constructor({ onOpen, notify = toast, isPublicWeb = () => false } = {}) {
     this.onOpen = onOpen || (() => {});
     this.notify = notify;
+    this.isPublicWeb = isPublicWeb;
     this.mode = "";
     this.query = "";
     this.games = [];
@@ -105,6 +106,7 @@ export class HistoryPanel {
       emptyTitle: document.querySelector("#history-empty .move-empty-title"),
       emptyCopy: document.querySelector("#history-empty .move-empty-copy"),
       dbSize: document.getElementById("history-db-size"),
+      dbLabel: document.getElementById("history-db-label"),
       dbPath: document.getElementById("history-db-path"),
       copyPath: document.getElementById("btn-history-copy-path"),
       exportAll: document.getElementById("btn-history-export"),
@@ -417,7 +419,17 @@ export class HistoryPanel {
 
   renderDb(dbInfo) {
     const info = dbInfo || this.data?.db_info || {};
-    if (this.refs.dbPath) this.refs.dbPath.textContent = info.path || "state\\chess_master.db";
+    const hidePath = this.isPublicWeb() || !info.path;
+    if (this.refs.dbLabel) {
+      this.refs.dbLabel.textContent = hidePath ? "Saved archive" : "Local database";
+    }
+    if (this.refs.dbPath) {
+      this.refs.dbPath.hidden = hidePath;
+      this.refs.dbPath.textContent = hidePath ? "" : info.path;
+    }
+    if (this.refs.copyPath) {
+      this.refs.copyPath.hidden = hidePath;
+    }
     if (this.refs.dbSize) this.refs.dbSize.textContent = formatBytes(info.size_bytes);
   }
 

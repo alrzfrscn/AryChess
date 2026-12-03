@@ -88,7 +88,11 @@ function pieceImage(color, letter) {
 function renderBanner(banner, game, color) {
   const info = player(game, color);
   const active = game.status.state === "in_progress" && game.turn === color;
-  const thinking = Boolean(active && info.is_engine && game.engine && game.engine.thinking);
+  const thinking = Boolean(
+    active &&
+      info.is_engine &&
+      ((game.engine && game.engine.thinking) || (app.engineMode === "client_wasm" && app.clientBotBusy)),
+  );
   banner.dataset.color = color;
   banner.classList.toggle("is-to-move", active);
   banner.classList.toggle("is-thinking", thinking);

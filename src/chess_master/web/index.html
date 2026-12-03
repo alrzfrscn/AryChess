@@ -236,7 +236,7 @@
                 <span class="nav-label">Game Review</span>
                 <span class="nav-sub">Accuracy &amp; turning points</span>
               </span>
-              <span class="nav-tail"><span class="nav-badge">Phase 4</span></span>
+              <span class="nav-tail"><span class="nav-badge">Review</span></span>
             </button>
             <button type="button" class="nav-item" data-open-tab="history">
               <span class="nav-icon"><svg class="icon"><use href="#i-archive" /></svg></span>
@@ -275,7 +275,7 @@
             <svg class="icon"><use href="#i-cpu" /></svg>
             <span>Engine setup</span>
           </button>
-          <span class="version" id="app-version">v1.0.0 · Phase 4</span>
+          <span class="version" id="app-version">v1.0.0</span>
         </div>
       </aside>
 
@@ -546,7 +546,7 @@
             tabindex="-1"
           >
             <span>Review</span>
-            <span class="tab-count tab-count-warm">P4</span>
+            <span class="tab-count tab-count-warm">AI</span>
           </button>
           <button
             type="button"
@@ -1182,7 +1182,7 @@
             <section class="history-db" id="history-db" aria-label="Database storage">
               <div class="history-db-head">
                 <span class="status-dot is-online"></span>
-                <strong>Local database</strong>
+                <strong id="history-db-label">Local database</strong>
                 <span class="history-db-size" id="history-db-size">—</span>
               </div>
               <code class="history-db-path" id="history-db-path">state\chess_master.db</code>
@@ -1414,15 +1414,15 @@
           <span class="engine-status-badge" id="engine-status-badge">—</span>
         </div>
 
-        <label class="field">
+        <label class="field" id="engine-mode-field">
           <span class="field-label">Where to search</span>
           <select id="engine-mode-select" class="input">
             <option value="client_wasm">This browser · Stockfish Lite WASM</option>
-            <option value="server_native">Desktop binary · native Stockfish</option>
+            <option value="server_native" id="engine-native-option">Desktop binary · native Stockfish</option>
           </select>
         </label>
 
-        <label class="field">
+        <label class="field" id="engine-path-field">
           <span class="field-label">Executable or folder</span>
           <input
             id="engine-path-input"
@@ -1434,12 +1434,12 @@
           />
         </label>
 
-        <p class="dialog-note">
+        <p class="dialog-note" id="engine-note-browser">
           The browser engine needs no server CPU and works on the web build. The native binary is
           desktop-only and needs a path below.
         </p>
 
-        <p class="dialog-note">
+        <p class="dialog-note" id="engine-note-desktop">
           Discovery order: this path, <code>STOCKFISH_PATH</code>, project <code>bin/</code> and
           <code>assets/engine/</code>, then <code>PATH</code>. Leave empty to auto-detect.
         </p>

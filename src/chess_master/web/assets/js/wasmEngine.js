@@ -16,6 +16,7 @@ export const WORKER_URL = "assets/vendor/stockfish/stockfish-lite.js";
 export const WINPROB_K = 0.00368208;
 export const EVAL_CLAMP_CP = 1500;
 export const MATE_CP = 10000;
+const INITIAL_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 const PACES = {
   instant: [0, 0],
@@ -32,11 +33,15 @@ export function winProbability(cp) {
 }
 
 export function formatScore(cp, mate) {
-  if (mate != null) return `${mate > 0 ? "M" : "-M"}${Math.abs(mate)}`;
+  if (mate != null) {
+    if (mate === 0) return "M0";
+    return `${mate > 0 ? "M" : "-M"}${Math.abs(mate)}`;
+  }
   if (cp == null) return "0.0";
   const pawns = cp / 100;
+  if (Math.abs(pawns) < 0.05) return "0.0";
   const text = Math.abs(pawns).toFixed(1);
-  return cp > 0 ? `+${text}` : cp < 0 ? `-${text}` : text;
+  return cp > 0 ? `+${text}` : cp < 0 ? `-${text}` : "0.0";
 }
 
 /** Exact calibration from `engine/stockfish.py::elo_profile`. */
@@ -105,12 +110,13 @@ export function fenFor(startFen, moves = []) {
   return chess.fen();
 }
 
-function parseInfo(line) {
+export function parseInfo(line) {
   const tokens = line.trim().split(/\s+/);
   if (tokens[0] !== "info") return null;
   const info = { depth: 0, seldepth: 0, multipv: 1, nodes: 0, time: 0, cp: null, mate: null, pv: [] };
   for (let index = 1; index < tokens.length; index += 1) {
     const token = tokens[index];
+    if (token === "upperbound" || token === "lowerbound") return null;
     if (token === "depth") info.depth = Number(tokens[++index]) || 0;
     else if (token === "seldepth") info.seldepth = Number(tokens[++index]) || 0;
     else if (token === "multipv") info.multipv = Number(tokens[++index]) || 1;
@@ -144,20 +150,29 @@ function describeMove(fen, uci, chess) {
   return { uci, from, to, promotion: promotion || null, san };
 }
 
-function normalizeSearch(fen, infos, fallbackDepth) {
+export function normalizeSearch(fen, infos, fallbackDepth) {
   if (!infos.length) return null;
   const board = new Chess(fen);
   const sign = board.turn() === "w" ? 1 : -1;
   const ordered = [...infos].sort((a, b) => a.multipv - b.multipv);
   const lines = [];
   for (const info of ordered) {
+    const mate = info.mate == null ? null : info.mate === 0 ? 0 : info.mate * sign;
     let cp = info.cp == null ? null : info.cp * sign;
-    const mate = info.mate == null ? null : info.mate * sign;
-    if (mate != null && cp == null) {
-      cp = sign * (MATE_CP - Math.abs(info.mate) * 100);
+    let win;
+    if (mate != null) {
+      if (mate === 0) {
+        const whiteWon = board.turn() === "b";
+        cp = whiteWon ? MATE_CP : -MATE_CP;
+        win = whiteWon ? 100 : 0;
+      } else {
+        const mateSign = mate > 0 ? 1 : -1;
+        cp = mateSign * (MATE_CP - Math.abs(mate) * 100);
+        win = mate > 0 ? 100 : 0;
+      }
+    } else {
+      win = cp == null ? 50 : winProbability(cp);
     }
-    const win =
-      mate != null ? (mate > 0 ? 100 : 0) : cp == null ? 50 : winProbability(cp);
     const probe = new Chess(fen);
     const pvSan = [];
     for (const uci of info.pv) {
@@ -233,6 +248,7 @@ export class WasmEngineClient {
     this.latestAnalyzeKey = "";
     this.cache = new Map();
     this.cacheLimit = 96;
+    this._uciOptions = {};
   }
 
   get ready() {
@@ -263,8 +279,15 @@ export class WasmEngineClient {
     if (this.worker) this.worker.postMessage(command);
   }
 
+  _setOption(name, value) {
+    if (this._uciOptions[name] === value) return;
+    this._uciOptions[name] = value;
+    this._send(`setoption name ${name} value ${value}`);
+  }
+
   start() {
     if (this.readyPromise) return this.readyPromise;
+    this._uciOptions = {};
     this._setStatus("loading");
     this.readyPromise = new Promise((resolve, reject) => {
       let settled = false;
@@ -302,8 +325,8 @@ export class WasmEngineClient {
         if (line.startsWith("id name ")) this.version = line.slice(8).trim();
         if (this.handshake === "uci" && line.startsWith("uciok")) {
           this.handshake = "ready";
-          this._send("setoption name Threads value 1");
-          this._send("setoption name Hash value 64");
+          this._setOption("Threads", 1);
+          this._setOption("Hash", 64);
           this._send("isready");
           return;
         }
@@ -374,10 +397,11 @@ export class WasmEngineClient {
       this.jobs.sort((a, b) => b.priority - a.priority);
       if (
         this.running &&
-        !this.running.stopped &&
+        this.current &&
+        !this.current.stopped &&
         (priority > this.running.priority || (priority === 1 && this.running.priority === 1))
       ) {
-        this.running.stopped = true;
+        if (this.current) this.current.stopped = true;
         this._send("stop");
       }
       this._pump();
@@ -400,25 +424,46 @@ export class WasmEngineClient {
   }
 
   /** Run one UCI search; resolves `null` when it was superseded or stopped. */
-  _search(fen, { depth, multipv = 1, movetime = null, nodes = null, strength = null, useCache = false }) {
+  _search(
+    fen,
+    {
+      startFen = null,
+      moves = null,
+      depth,
+      multipv = 1,
+      movetime = null,
+      nodes = null,
+      strength = null,
+      useCache = false,
+    },
+  ) {
+    const moveList = Array.isArray(moves) ? moves.filter(Boolean) : [];
+    const resolvedStartFen = startFen || INITIAL_FEN;
+    const resolvedFen =
+      fen || (moveList.length ? fenFor(resolvedStartFen, moveList) : resolvedStartFen);
     const strengthTag = strength ? `${strength.limitStrength}:${strength.skill}:${strength.uciElo}` : "full";
-    const key = `${fen}|${depth}|${multipv}|${movetime}|${nodes}|${strengthTag}`;
+    const movesTag = moveList.length ? `${resolvedStartFen}:${moveList.join(",")}` : "";
+    const key = `${resolvedFen}|${movesTag}|${depth}|${multipv}|${movetime}|${nodes}|${strengthTag}`;
     if (useCache) {
       const cached = this._cacheGet(key);
       if (cached) return Promise.resolve({ ...cached, cached: true });
     }
     return new Promise((resolve) => {
-      const current = { fen, depth, infos: new Map(), resolve, stopped: false };
+      const current = { fen: resolvedFen, depth, infos: new Map(), resolve, stopped: false };
       this.current = current;
-      this._send("setoption name Threads value 1");
-      this._send("setoption name Hash value 64");
-      this._send(`setoption name MultiPV value ${Math.max(1, multipv)}`);
-      this._send(
-        `setoption name UCI_LimitStrength value ${strength?.limitStrength ? "true" : "false"}`,
-      );
-      this._send(`setoption name Skill Level value ${strength?.skill ?? 20}`);
-      if (strength?.uciElo != null) this._send(`setoption name UCI_Elo value ${strength.uciElo}`);
-      this._send(`position fen ${fen}`);
+      this._setOption("Threads", 1);
+      this._setOption("Hash", 64);
+      this._setOption("MultiPV", Math.max(1, multipv));
+      this._setOption("UCI_LimitStrength", strength?.limitStrength ? "true" : "false");
+      this._setOption("Skill Level", strength?.skill ?? 20);
+      if (strength?.uciElo != null) {
+        this._setOption("UCI_Elo", strength.uciElo);
+      }
+      if (moveList.length > 0) {
+        this._send(`position fen ${resolvedStartFen} moves ${moveList.join(" ")}`);
+      } else {
+        this._send(`position fen ${resolvedFen}`);
+      }
       let command = `go depth ${Math.max(1, depth)}`;
       if (movetime) command += ` movetime ${Math.max(1, Math.round(movetime))}`;
       if (nodes) command += ` nodes ${Math.max(1, Math.round(nodes))}`;
@@ -426,7 +471,7 @@ export class WasmEngineClient {
       if (useCache) {
         const original = current.resolve;
         current.resolve = (payload) => {
-          this._cachePut(key, payload);
+          if (payload) this._cachePut(key, payload);
           original(payload);
         };
       }
@@ -436,12 +481,15 @@ export class WasmEngineClient {
   /** Live position analysis: White POV payload shaped like the Python worker. */
   async analyzePosition(token, startFen, moves, depth = 12, multipv = 3) {
     await this.start();
-    const fen = token?.fen || fenFor(startFen, moves);
+    const moveList = Array.isArray(moves) ? moves.filter(Boolean) : [];
+    const fen = token?.fen || fenFor(startFen, moveList);
     const key = tokenKey(token);
     this.latestAnalyzeKey = key;
     const result = await this._enqueue("analysis", 1, () => {
       if (this.latestAnalyzeKey !== key) return null;
       return this._search(fen, {
+        startFen,
+        moves: moveList,
         depth: Math.max(1, Number(depth) || 12),
         multipv: Math.max(1, Number(multipv) || 3),
         useCache: true,
@@ -478,12 +526,16 @@ export class WasmEngineClient {
   /** One fixed-depth MultiPV search for the two-pass Game Review pipeline. */
   async runReviewSearch(boardFenOrMoves, depth = 14, multipv = 3) {
     await this.start();
-    const fen =
-      typeof boardFenOrMoves === "string"
-        ? boardFenOrMoves
-        : boardFenOrMoves.fen || fenFor(boardFenOrMoves.start_fen, boardFenOrMoves.moves || []);
+    const isString = typeof boardFenOrMoves === "string";
+    const startFen = isString ? null : boardFenOrMoves.start_fen || null;
+    const moves = isString ? null : boardFenOrMoves.moves || [];
+    const fen = isString
+      ? boardFenOrMoves
+      : boardFenOrMoves.fen || fenFor(startFen, moves);
     const result = await this._enqueue("review", 5, () =>
       this._search(fen, {
+        startFen,
+        moves,
         depth: Math.max(1, Number(depth) || 14),
         multipv: Math.max(1, Number(multipv) || 3),
         useCache: true,
@@ -504,10 +556,14 @@ export class WasmEngineClient {
   /** Bot move with Python's Elo calibration and pacing. */
   async computeBotMove(token, startFen, moves, elo, botPace = "blitz", remainingMs = null) {
     await this.start();
+    const startedAt = performance.now();
     const profile = eloProfile(elo);
-    const fen = token?.fen || fenFor(startFen, moves);
+    const moveList = Array.isArray(moves) ? moves.filter(Boolean) : [];
+    const fen = token?.fen || fenFor(startFen, moveList);
     const result = await this._enqueue("bot", 6, () =>
       this._search(fen, {
+        startFen,
+        moves: moveList,
         depth: profile.depth,
         multipv: profile.multipv,
         movetime: profile.movetime,
@@ -523,7 +579,9 @@ export class WasmEngineClient {
         ? pickWeightedMove(result.lines, elo, turnWhite)
         : result.lines[0];
     const delay = pacingDelay(botPace, remainingMs);
-    if (delay > 0) await sleep(delay);
+    const elapsed = performance.now() - startedAt;
+    const remainingDelay = Math.max(0, delay - elapsed);
+    if (remainingDelay > 0) await sleep(remainingDelay);
     return chosen.uci;
   }
 
@@ -542,6 +600,7 @@ export class WasmEngineClient {
     if (this.worker) this.worker.terminate();
     this.worker = null;
     this.readyPromise = null;
+    this._uciOptions = {};
     this._setStatus("idle");
   }
 }

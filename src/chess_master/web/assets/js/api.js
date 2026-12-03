@@ -114,7 +114,11 @@ async function httpHealth() {
     cache: "no-store",
   });
   if (!response.ok) throw new Error(`Health check failed (${response.status}).`);
-  return unwrap(await response.json());
+  const payload = await response.json();
+  if (payload && typeof payload === "object" && payload.ok === true) {
+    return payload.data ?? payload;
+  }
+  return unwrap(payload);
 }
 
 /**
@@ -227,7 +231,7 @@ export function detailLines(error) {
  * Subscribe to the server's state fingerprint. Returns an unsubscribe function.
  * Desktop and browsers without EventSource simply poll as before.
  */
-export function subscribeEvents(handler) {
+export function subscribeEvents(handler, { onExpired } = {}) {
   if (bridge.mode !== "http" || typeof window.EventSource !== "function") {
     return () => {};
   }
@@ -242,6 +246,18 @@ export function subscribeEvents(handler) {
       handler(JSON.parse(event.data));
     } catch {
       // A malformed frame only costs one fallback poll.
+    }
+  });
+  source.addEventListener("session_expired", (event) => {
+    source.close();
+    if (typeof onExpired === "function") {
+      let detail = null;
+      try {
+        detail = event.data ? JSON.parse(event.data) : null;
+      } catch {
+        detail = null;
+      }
+      onExpired(detail);
     }
   });
   return () => source.close();

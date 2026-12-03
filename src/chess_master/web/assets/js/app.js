@@ -10,7 +10,7 @@ import { renderMoves } from "./moves.js";
 import { anchorClock, remainingClock, renderClocks, renderPlayers } from "./players.js";
 import { ReviewPanel } from "./reviewPanel.js";
 import { sound } from "./sound.js";
-import { WasmEngineClient } from "./wasmEngine.js";
+import { WasmEngineClient, MATE_CP } from "./wasmEngine.js";
 import {
   app,
   canHumanMove,
@@ -142,8 +142,73 @@ function storedEngineMode() {
   }
 }
 
+function isPublicWebMode() {
+  const caps = app.apiInfo?.capabilities;
+  return Boolean(caps && (caps.public_web || caps.server_engine === false));
+}
+
+function clearUrlParams(...keys) {
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of keys) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      window.history.replaceState({}, "", url.toString());
+    }
+  } catch {
+    // Ignore history restrictions in sandboxed shells.
+  }
+}
+
+function applyPublicWebChrome() {
+  if (!isPublicWebMode()) return;
+  const nativeOption = $("engine-native-option");
+  if (nativeOption) {
+    nativeOption.hidden = true;
+    nativeOption.disabled = true;
+  }
+  const modeSelect = $("engine-mode-select");
+  if (modeSelect) modeSelect.value = "client_wasm";
+  const pathField = $("engine-path-field");
+  if (pathField) pathField.hidden = true;
+  const desktopNote = $("engine-note-desktop");
+  if (desktopNote) desktopNote.hidden = true;
+  const autoBtn = $("btn-engine-auto");
+  if (autoBtn) autoBtn.hidden = true;
+  const engineTitle = $("engine-title");
+  if (engineTitle) engineTitle.textContent = "Browser engine";
+  const browserNote = $("engine-note-browser");
+  if (browserNote) {
+    browserNote.textContent =
+      "Stockfish Lite runs locally in this browser tab. The server performs no engine searches.";
+  }
+  const dbLabel = $("history-db-label");
+  if (dbLabel) dbLabel.textContent = "Saved archive";
+  const dbPath = $("history-db-path");
+  if (dbPath) {
+    dbPath.hidden = true;
+    dbPath.textContent = "";
+  }
+  const copyPath = $("btn-history-copy-path");
+  if (copyPath) copyPath.hidden = true;
+  const newEngineWarningText = document.querySelector("#new-engine-warning span");
+  if (newEngineWarningText) {
+    newEngineWarningText.textContent =
+      "The browser engine is unavailable right now. Reload the page to retry.";
+  }
+}
+
 function setEngineMode(mode) {
-  app.engineMode = mode === "server_native" ? "server_native" : "client_wasm";
+  app.engineMode = isPublicWebMode()
+    ? "client_wasm"
+    : mode === "server_native"
+      ? "server_native"
+      : "client_wasm";
   try {
     window.localStorage.setItem(ENGINE_MODE_KEY, app.engineMode);
   } catch {
@@ -155,7 +220,10 @@ function setEngineMode(mode) {
     const client = clientEngine();
     app.engine = client.statusPayload();
     client.start().catch((error) => console.warn("Browser engine unavailable", error));
-    app.evaluation = null;
+    app.evaluation =
+      app.game && !app.game.branch_available && app.game.status?.state !== "in_progress"
+        ? terminalClientEval(app.game)
+        : null;
     app.clientEvalKey = "";
   } else {
     app.engine = app.game?.engine || app.engine;
@@ -295,14 +363,26 @@ function renderEval(game) {
   const percentage = Number.isFinite(white) ? Math.max(0, Math.min(100, white)) : 50;
   if (refs.evalFill) refs.evalFill.style.height = `${percentage}%`;
 
-  const label = evaluation.score_text || (evaluation.mate != null ? `${evaluation.mate > 0 ? "M" : "-M"}${Math.abs(evaluation.mate)}` : thinking ? "…" : "0.0");
+  const label =
+    evaluation.score_text ||
+    (evaluation.mate != null
+      ? evaluation.mate === 0
+        ? "M0"
+        : `${evaluation.mate > 0 ? "M" : "-M"}${Math.abs(evaluation.mate)}`
+      : thinking
+        ? "…"
+        : "0.0");
   if (refs.evalValue) {
     refs.evalValue.textContent = label;
     refs.evalValue.dataset.tone =
       evaluation.mate != null
-        ? evaluation.mate > 0
-          ? "white"
-          : "black"
+        ? evaluation.mate === 0
+          ? Number(evaluation.score_cp) >= 0
+            ? "white"
+            : "black"
+          : evaluation.mate > 0
+            ? "white"
+            : "black"
         : Number(evaluation.score_cp) > 20
           ? "white"
           : Number(evaluation.score_cp) < -20
@@ -312,6 +392,9 @@ function renderEval(game) {
 
   if (refs.evalPhase) {
     if (evaluation.terminal === "checkmate") refs.evalPhase.textContent = "MATE";
+    else if (evaluation.terminal === "draw") refs.evalPhase.textContent = "DRAW";
+    else if (evaluation.terminal === "timeout") refs.evalPhase.textContent = "FLAG";
+    else if (evaluation.terminal === "resigned") refs.evalPhase.textContent = "RESIGN";
     else if (thinking) refs.evalPhase.textContent = "…";
     else if (evaluation.cached) refs.evalPhase.textContent = "CACHE";
     else if (evaluation.depth) refs.evalPhase.textContent = `d${evaluation.depth}`;
@@ -330,6 +413,72 @@ function isEngineOffline(engine) {
   return Boolean(engine && (!engine.available || engine.status === "error"));
 }
 
+function terminalClientEval(game) {
+  if (!game || !game.status || game.status.state === "in_progress") return null;
+  const state = game.status.state;
+  const token = {
+    game_id: game.game_id,
+    revision: game.revision,
+    ply: game.ply,
+    fen: game.fen,
+  };
+  const base = {
+    available: true,
+    mode: "client_wasm",
+    engine: wasmEngine?.name || "Stockfish Lite (WASM)",
+    engine_version: wasmEngine?.version || null,
+    depth: 0,
+    seldepth: 0,
+    multipv: 0,
+    nodes: 0,
+    time_ms: 0,
+    cached: false,
+    model: "lichess-logistic",
+    model_version: 2,
+    updated_at: new Date().toISOString(),
+    best_move: null,
+    pv: [],
+    pv_san: [],
+    lines: [],
+    token,
+  };
+  if (state === "checkmate") {
+    const whiteWins = game.status.winner
+      ? game.status.winner === "white"
+      : game.turn === "black";
+    return {
+      ...base,
+      score_cp: whiteWins ? MATE_CP : -MATE_CP,
+      mate: 0,
+      score_text: "M0",
+      win_prob_white: whiteWins ? 100 : 0,
+      terminal: "checkmate",
+    };
+  }
+  if (state === "draw") {
+    return {
+      ...base,
+      score_cp: 0,
+      mate: null,
+      score_text: "0.0",
+      win_prob_white: 50,
+      terminal: "draw",
+    };
+  }
+  if (state === "timeout" || state === "resigned") {
+    const whiteWins = game.status.winner === "white";
+    return {
+      ...base,
+      score_cp: whiteWins ? MATE_CP : -MATE_CP,
+      mate: null,
+      score_text: whiteWins ? "1-0" : "0-1",
+      win_prob_white: whiteWins ? 100 : 0,
+      terminal: state,
+    };
+  }
+  return null;
+}
+
 /** Debounced live analysis on the browser engine. */
 function scheduleClientAnalysis() {
   if (app.engineMode !== "client_wasm") return;
@@ -343,9 +492,17 @@ async function runClientAnalysis() {
     app.engineMode !== "client_wasm" ||
     !game ||
     !(app.evalVisible || app.arrowsEnabled) ||
-    (game.room && game.room.status !== "finished") ||
-    game.status?.state !== "in_progress"
+    (game.room && game.room.status !== "finished")
   ) {
+    return;
+  }
+  if (!game.branch_available && game.status?.state !== "in_progress") {
+    const terminal = terminalClientEval(game);
+    if (terminal) {
+      app.evaluation = terminal;
+      renderEval(game);
+      syncArrows();
+    }
     return;
   }
   const token = {
@@ -358,11 +515,12 @@ async function runClientAnalysis() {
   if (app.clientEvalKey === key && app.evaluation) return;
   app.clientEvalKey = key;
   const options = game.engine?.analysis || {};
+  const moves = (game.moves || []).slice(0, game.ply).map((m) => m.uci);
   try {
     const result = await clientEngine().analyzePosition(
       token,
       game.start_fen,
-      [],
+      moves,
       Number(options.depth) || 12,
       Number(options.multipv) || 3,
     );
@@ -393,6 +551,8 @@ async function maybeClientBotMove() {
     app.clientBotBusy ||
     !game ||
     game.mode !== "stockfish" ||
+    game.branch_available ||
+    game.ply < game.total_plies ||
     game.status?.state !== "in_progress" ||
     (game.room && game.room.status !== "finished") ||
     !game.engine?.bot_color ||
@@ -405,11 +565,13 @@ async function maybeClientBotMove() {
   if (app.clientBotKey === key) return;
   app.clientBotKey = key;
   app.clientBotBusy = true;
+  renderPlayers(app.game, app.orientation, refs.players);
+  const moves = (game.moves || []).slice(0, game.ply).map((m) => m.uci);
   try {
     const move = await clientEngine().computeBotMove(
       { game_id: game.game_id, revision: game.revision, ply: game.ply, fen: game.fen },
       game.start_fen,
-      [],
+      moves,
       Number(game.engine.bot_elo) || 1400,
       game.engine.bot_pace || "blitz",
       remainingClock(game.engine.bot_color),
@@ -425,11 +587,16 @@ async function maybeClientBotMove() {
     ) {
       return;
     }
-    await playMove(move);
+    const committed = await playMove(move);
+    if (!committed) {
+      app.clientBotKey = "";
+      window.setTimeout(() => maybeClientBotMove(), 180);
+    }
   } catch (error) {
     console.warn("Browser bot move failed", error);
   } finally {
     app.clientBotBusy = false;
+    if (app.game) renderPlayers(app.game, app.orientation, refs.players);
   }
 }
 
@@ -469,7 +636,9 @@ function syncArrows() {
 
 function applyState(state, { autoOrient = false } = {}) {
   if (!state) return;
-  const gameChanged = app.game?.game_id !== state.game_id;
+  const previous = app.game;
+  const gameChanged = previous?.game_id !== state.game_id;
+  if (previous?.room && !state.room) clearUrlParams("room", "game");
   const previousEval = app.evaluation;
   app.game = state;
   app.evaluation = state.evaluation || null;
@@ -481,7 +650,11 @@ function applyState(state, { autoOrient = false } = {}) {
       token.game_id === state.game_id &&
       token.revision === state.revision &&
       token.ply === state.ply;
-    app.evaluation = fresh ? previousEval : null;
+    app.evaluation = fresh
+      ? previousEval
+      : !state.branch_available && state.status?.state !== "in_progress"
+        ? terminalClientEval(state)
+        : null;
     const client = wasmEngine ? wasmEngine.statusPayload() : null;
     if (client) app.engine = { ...(state.engine || {}), ...client };
   }
@@ -600,7 +773,11 @@ function bridgeStatus(status, info = null) {
   if (refs.bridgeLabel) {
     if (status === "ready") {
       refs.bridgeLabel.textContent =
-        app.bridgeMode === "native" ? "Python bridge · native" : "Python bridge · dev HTTP";
+        app.bridgeMode === "native"
+          ? "Python bridge · native"
+          : isPublicWebMode()
+            ? "Python bridge · web"
+            : "Python bridge · dev HTTP";
     } else if (status === "error") {
       refs.bridgeLabel.textContent = "Bridge offline";
     } else {
@@ -618,7 +795,7 @@ function bridgeStatus(status, info = null) {
   }
 
   if (info && refs.appVersion) {
-    refs.appVersion.textContent = `v${info.version || "1.0.0"} · Phase ${info.phase || 4}`;
+    refs.appVersion.textContent = `v${info.version || "1.0.0"}`;
   }
 }
 
@@ -627,7 +804,7 @@ function bridgeStatus(status, info = null) {
    -------------------------------------------------------------------------- */
 
 async function playMove(uci) {
-  if (!uci || app.busy) return;
+  if (!uci || app.busy) return false;
   const previous = app.game;
   const branching = Boolean(previous && previous.branch_available);
   if (reviewPanel?.hasPreview()) reviewPanel.clearPreview();
@@ -646,7 +823,9 @@ async function playMove(uci) {
       });
     }
     announceOutcome(previous, state);
+    if (!app.pollTimer) startEnginePolling();
     pollSoon(60);
+    return true;
   } catch (error) {
     app.busy = false;
     applyState(previous);
@@ -655,6 +834,7 @@ async function playMove(uci) {
       description: composeError(error),
       kind: "error",
     });
+    return false;
   }
 }
 
@@ -731,7 +911,10 @@ async function studyOpeningLine(pgn, label = "") {
     successTitle: "Opening on the table",
     successDescription: label ? `${label} is loaded for study.` : "The book line is loaded for study.",
   });
-  if (state) tabs.setActive("moves");
+  if (state) {
+    clearUrlParams("game", "room");
+    tabs.setActive("moves");
+  }
 }
 
 /** Load a shared archive link (`/?game=<game_id>`). */
@@ -739,6 +922,7 @@ async function openSharedGame(gameId) {
   try {
     const state = await call("load_archived_game", gameId);
     applyState(state, { autoOrient: true });
+    clearUrlParams("game");
     tabs.setActive(state.restored_review ? "review" : "moves");
     historyPanel?.refreshCount();
     if (state.restored_review) {
@@ -781,16 +965,21 @@ async function launchEditorPosition({ mode, fen, playerColor }) {
     autoOrient: true,
   });
   if (!state) return;
+  clearUrlParams("game", "room");
   tabs.setActive("moves");
-  if (mode === "stockfish" && !state.engine.available) {
+  if (mode === "stockfish" && isEngineOffline(app.engine)) {
     toast({
       title: "Stockfish is offline",
-      description: "The position is ready, but the bot cannot move until Engine setup points at a binary.",
+      description:
+        app.engineMode === "client_wasm"
+          ? "The position is ready, but the browser engine failed to load."
+          : "The position is ready, but the bot cannot move until Engine setup points at a binary.",
       kind: "warning",
       duration: 7000,
     });
   }
   await pushAnalysisOptions();
+  if (!app.pollTimer) startEnginePolling();
   pollSoon(80);
 }
 
@@ -802,6 +991,7 @@ async function startDrill(drillId) {
     autoOrient: true,
   });
   if (!state) return;
+  clearUrlParams("game", "room");
   tabs.setActive("moves");
   toast({
     title: state.drill?.title || "Drill ready",
@@ -809,15 +999,19 @@ async function startDrill(drillId) {
     kind: "info",
     duration: 6000,
   });
-  if (state.engine && !state.engine.available) {
+  if (isEngineOffline(app.engine)) {
     toast({
       title: "Stockfish is offline",
-      description: "The drill is set up, but the bot cannot move until Engine setup points at a binary.",
+      description:
+        app.engineMode === "client_wasm"
+          ? "The drill is set up, but the browser engine failed to load."
+          : "The drill is set up, but the bot cannot move until Engine setup points at a binary.",
       kind: "warning",
       duration: 7000,
     });
   }
   await pushAnalysisOptions();
+  if (!app.pollTimer) startEnginePolling();
   pollSoon(80);
 }
 
@@ -1049,6 +1243,7 @@ async function startNewGame(event) {
       autoOrient: true,
     });
     if (!state) return;
+    clearUrlParams("game", "room");
     toast({
       title: "Room ready",
       description: `Code ${state.room?.room_id || ""}. Share the invite link; your friend joins as Black.`,
@@ -1056,6 +1251,7 @@ async function startNewGame(event) {
       duration: 8000,
     });
     tabs.setActive("moves");
+    if (!app.pollTimer) startEnginePolling();
     pollSoon(80);
     window.dispatchEvent(new CustomEvent("chessmaster:newgame"));
     return;
@@ -1081,6 +1277,7 @@ async function startNewGame(event) {
     autoOrient: true,
   });
   if (!state) return;
+  clearUrlParams("game", "room");
 
   if (mode === "stockfish") {
     const color = titleCase(state.orientation);
@@ -1090,10 +1287,13 @@ async function startNewGame(event) {
       description: `You play ${color} against Stockfish ${state.engine.bot_elo} · ${pace} pace.`,
       kind: "success",
     });
-    if (!state.engine.available) {
+    if (isEngineOffline(app.engine)) {
       toast({
         title: "Stockfish is offline",
-        description: "The table is ready, but the bot cannot move until Engine setup points at a binary.",
+        description:
+          app.engineMode === "client_wasm"
+            ? "The table is ready, but the browser engine failed to load."
+            : "The table is ready, but the bot cannot move until Engine setup points at a binary.",
         kind: "warning",
         duration: 7000,
       });
@@ -1107,6 +1307,7 @@ async function startNewGame(event) {
   }
   tabs.setActive("moves");
   await pushAnalysisOptions();
+  if (!app.pollTimer) startEnginePolling();
   pollSoon(80);
   window.dispatchEvent(new CustomEvent("chessmaster:newgame"));
 }
@@ -1137,6 +1338,10 @@ async function joinRoom(code) {
     successDescription: "The shared table is on the board.",
   });
   if (state) {
+    clearUrlParams("game");
+    if (requestedRoomId() && requestedRoomId() !== state.room?.room_id) {
+      clearUrlParams("room");
+    }
     tabs.setActive("moves");
     if (state.room && state.room.spectator) {
       toast({
@@ -1146,6 +1351,7 @@ async function joinRoom(code) {
         duration: 6000,
       });
     }
+    if (!app.pollTimer) startEnginePolling();
     pollSoon(60);
     window.dispatchEvent(new CustomEvent("chessmaster:newgame"));
   }
@@ -1318,6 +1524,13 @@ async function pollEngine() {
       if (result.moved) {
         sound.move(state.last_move, state.status);
         window.dispatchEvent(new CustomEvent("chessmaster:enginemove", { detail: result.moved }));
+      } else if (
+        previous &&
+        state.game_id === previous.game_id &&
+        state.total_plies > previous.total_plies &&
+        state.last_move
+      ) {
+        sound.move(state.last_move, state.status);
       }
       announceOutcome(previous, state);
       if (state.engine && state.engine.status === "error" && (!previous || !previous.engine || previous.engine.status !== "error")) {
@@ -1372,7 +1585,25 @@ function startEnginePolling() {
 /** Push stream in browser mode: poll at once when the server says state moved. */
 function startEventStream() {
   if (app.eventStreamOff) return;
-  app.eventStreamOff = subscribeEvents(() => pollSoon(20));
+  app.eventStreamOff = subscribeEvents(() => pollSoon(20), {
+    onExpired: async () => {
+      app.eventStreamOff = null;
+      window.clearTimeout(app.pollTimer);
+      app.pollTimer = null;
+      try {
+        const state = await call("get_game_state");
+        if (state) applyState(state);
+      } catch (error) {
+        console.warn("Could not refresh expired session", error);
+      }
+      toast({
+        title: "Session refreshed",
+        description: "Your inactive table expired on the server and was reset.",
+        kind: "info",
+        duration: 6000,
+      });
+    },
+  });
 }
 
 /** 100 ms local interpolation; when the active clock reaches zero, poll at once. */
@@ -1451,9 +1682,13 @@ function openEngineDialog() {
   if (input) input.value = app.engine?.path || "";
   const select = $("engine-mode-select");
   if (select) select.value = app.engineMode;
+  applyPublicWebChrome();
   renderEngineStatusCard();
   openDialog(refs.engineDialog);
-  requestAnimationFrame(() => input?.focus());
+  requestAnimationFrame(() => {
+    if (isPublicWebMode()) ($("btn-engine-save") || select)?.focus();
+    else input?.focus();
+  });
 }
 
 async function configureEngine(event) {
@@ -1545,7 +1780,10 @@ function wireShell() {
   });
 
   panel = new ImportPanel({
-    onGameChanged: (state) => applyState(state),
+    onGameChanged: (state) => {
+      clearUrlParams("game", "room");
+      applyState(state);
+    },
     onTabRequested: (name) => tabs.setActive(name),
   });
 
@@ -1587,7 +1825,9 @@ function wireShell() {
   });
 
   historyPanel = new HistoryPanel({
+    isPublicWeb: () => isPublicWebMode(),
     onOpen: (state, { review } = {}) => {
+      clearUrlParams("game", "room");
       applyState(state, { autoOrient: true });
       if (review) {
         tabs.setActive("review");
@@ -1920,16 +2160,20 @@ async function bootstrap() {
     app.apiInfo = info;
     app.samples = samples && Array.isArray(samples.samples) ? samples.samples : [];
     app.bridgeMode = app.bridgeMode || (window.pywebview ? "native" : "http");
-    app.engineMode =
-      storedEngineMode() || (app.bridgeMode === "native" ? "server_native" : "client_wasm");
+    const publicWeb = isPublicWebMode();
+    app.engineMode = publicWeb
+      ? "client_wasm"
+      : storedEngineMode() || (app.bridgeMode === "native" ? "server_native" : "client_wasm");
+    applyPublicWebChrome();
 
     if (panel) panel.setSamples(app.samples);
     editorPanel?.setDrills(drills && Array.isArray(drills.drills) ? drills.drills : []);
-    if (state) applyState(state);
-    if (app.engineMode === "server_native" && state?.engine?.status === "missing") {
-      setEngineMode("client_wasm");
-    } else if (app.engineMode === "client_wasm") {
+    if (app.engineMode === "client_wasm") {
       clientEngine().start().catch((error) => console.warn("Browser engine unavailable", error));
+    }
+    if (state) applyState(state);
+    if (!publicWeb && app.engineMode === "server_native" && state?.engine?.status === "missing") {
+      setEngineMode("client_wasm");
     }
     const sharedGame = requestedGameId();
     if (sharedGame) await openSharedGame(sharedGame);
