@@ -570,3 +570,30 @@ def test_prune_old_games_and_clear_does_not_vacuum(tmp_path: Path, monkeypatch) 
     finally:
         api._detach()
         store.close()
+
+
+def test_count_games_and_lightweight_list_skip_stats(tmp_path: Path, monkeypatch) -> None:
+    from chess_master.storage.db import GameStore
+
+    store = GameStore(tmp_path / "count.db")
+    api = ChessMasterApi(store=store, client_id="visitor-1")
+    try:
+        assert store.count_games(client_id="visitor-1") == 0
+        _fools_mate(api, "Alice", "Bob")
+        assert store.count_games(client_id="visitor-1") == 1
+        assert store.count_games(client_id="visitor-2") == 0
+
+        def fail_heavy(*args, **kwargs):
+            raise AssertionError("lightweight count query must not run stats or trend")
+
+        monkeypatch.setattr(store, "stats", fail_heavy)
+        monkeypatch.setattr(store, "history_trend", fail_heavy)
+
+        res = api.list_archived_games(0, 0, None, None, False)["data"]
+        assert res["total"] == 1
+        assert res["games"] == []
+        assert "stats" not in res
+        assert "trend" not in res
+    finally:
+        api._detach()
+        store.close()

@@ -21,11 +21,14 @@ import time
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
+import uuid
 
 import anyio
+import chess
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
@@ -38,6 +41,7 @@ from chess_master.bridge.api import (
     DEFAULT_PUBLIC_MAX_GAMES,
     ChessMasterApi,
     is_public_web_env,
+    stateless_archive_count,
     stateless_clear_game_archive,
     stateless_delete_archived_game,
     stateless_explore_openings,
@@ -232,18 +236,21 @@ def _origin_matches_host(origin: str, host: str) -> bool:
     return origin_hp == host_hp
 
 
-def _json_response(
-    payload: Any,
-    status_code: int = 200,
-    *,
-    headers: dict[str, str] | None = None,
-) -> Response:
-    body = json.dumps(
+def _encode_json(payload: Any) -> bytes:
+    return json.dumps(
         payload,
         ensure_ascii=False,
         allow_nan=False,
         separators=(",", ":"),
     ).encode("utf-8")
+
+
+def _bytes_response(
+    body: bytes,
+    status_code: int = 200,
+    *,
+    headers: dict[str, str] | None = None,
+) -> Response:
     merged_headers = {"Cache-Control": "no-store"}
     if headers:
         merged_headers.update(headers)
@@ -253,6 +260,33 @@ def _json_response(
         media_type="application/json; charset=utf-8",
         headers=merged_headers,
     )
+
+
+def _json_response(
+    payload: Any,
+    status_code: int = 200,
+    *,
+    headers: dict[str, str] | None = None,
+) -> Response:
+    return _bytes_response(_encode_json(payload), status_code=status_code, headers=headers)
+
+
+def _stamp_initial_state(template_data: dict[str, Any]) -> dict[str, Any]:
+    """Shallow-copy the pre-built initial Pass & Play state with a fresh id & timestamp."""
+
+    game_id = uuid.uuid4().hex[:12]
+    created_at = (
+        datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    )
+    state = dict(template_data)
+    state["game_id"] = game_id
+    state["created_at"] = created_at
+    evaluation = dict(template_data["evaluation"])
+    token = dict(evaluation["token"])
+    token["game_id"] = game_id
+    evaluation["token"] = token
+    state["evaluation"] = evaluation
+    return {"ok": True, "data": state, "error": None}
 
 
 def _error_response(status_code: int, code: str, message: str) -> Response:
@@ -501,6 +535,29 @@ def create_asgi_app(
     hub = RoomHub()
     fallback_api_holder: list[ChessMasterApi | None] = [None]
 
+    # Pre-serialize invariant homepage-boot JSON payloads once at app creation.
+    _CACHED_SAMPLES_BYTES = _encode_json(stateless_get_samples())
+    _CACHED_DRILLS_BYTES = _encode_json(stateless_get_drills())
+    _CACHED_START_EXPLORE_BYTES = _encode_json(stateless_explore_openings())
+    _CACHED_INFO_BYTES: bytes | None = (
+        _encode_json(
+            stateless_get_api_info(
+                public_web=True,
+                store=sessions.store,
+                worker=None,
+                room_websocket=True,
+                stateless_get=True,
+            )
+        )
+        if resolved_public
+        else None
+    )
+    _INITIAL_STATE_TEMPLATE: dict[str, Any] | None = (
+        stateless_initial_game_state(public_web=True, worker=None)["data"]
+        if resolved_public
+        else None
+    )
+
     def _get_fallback_api() -> ChessMasterApi:
         api = fallback_api_holder[0]
         if api is None:
@@ -568,6 +625,8 @@ def create_asgi_app(
                     "invalid_client",
                     "A valid non-local X-Chess-Client header is required.",
                 )
+            if _CACHED_INFO_BYTES is not None:
+                return _bytes_response(_CACHED_INFO_BYTES)
         payload = stateless_get_api_info(
             public_web=resolved_public,
             store=sessions.store,
@@ -578,10 +637,27 @@ def create_asgi_app(
         return _json_response(payload)
 
     async def api_samples(request: Request) -> Response:
-        return _json_response(stateless_get_samples())
+        return _bytes_response(_CACHED_SAMPLES_BYTES)
 
     async def api_drills(request: Request) -> Response:
-        return _json_response(stateless_get_drills())
+        return _bytes_response(_CACHED_DRILLS_BYTES)
+
+    async def api_archive_count(request: Request) -> Response:
+        client_raw = (request.headers.get("x-chess-client") or "").strip()
+        if resolved_public:
+            if not _valid_public_client(client_raw):
+                return _error_response(
+                    400,
+                    "invalid_client",
+                    "A valid non-local X-Chess-Client header is required.",
+                )
+            effective_client = client_raw
+        else:
+            effective_client = client_raw if is_valid_client_id(client_raw) else "local"
+        payload = await anyio.to_thread.run_sync(
+            stateless_archive_count, sessions.store, effective_client
+        )
+        return _json_response(payload)
 
     async def api_openings_search(request: Request) -> Response:
         query = request.query_params.get("q", "")
@@ -603,6 +679,10 @@ def create_asgi_app(
     async def api_openings_explore(request: Request) -> Response:
         moves = request.query_params.get("moves", "")
         start_fen = request.query_params.get("start_fen")
+        if not moves.strip() and (
+            start_fen is None or start_fen.strip() in ("", chess.STARTING_FEN)
+        ):
+            return _bytes_response(_CACHED_START_EXPLORE_BYTES)
         payload = stateless_explore_openings(moves=moves, start_fen=start_fen)
         return _json_response(payload, status_code=200 if payload.get("ok") else 400)
 
@@ -709,6 +789,17 @@ def create_asgi_app(
 
         # Zero-session boot & archive path when session doesn't exist yet.
         if existing is None:
+            if not args and not kwargs:
+                if method_name == "get_game_state" and _INITIAL_STATE_TEMPLATE is not None:
+                    return _json_response(_stamp_initial_state(_INITIAL_STATE_TEMPLATE))
+                if method_name == "get_samples":
+                    return _bytes_response(_CACHED_SAMPLES_BYTES)
+                if method_name == "get_drills":
+                    return _bytes_response(_CACHED_DRILLS_BYTES)
+                if method_name == "get_api_info" and _CACHED_INFO_BYTES is not None:
+                    return _bytes_response(_CACHED_INFO_BYTES)
+                if method_name == "get_opening_explorer":
+                    return _bytes_response(_CACHED_START_EXPLORE_BYTES)
             stateless_result, handled = await _dispatch_stateless(
                 method_name,
                 args,
@@ -919,6 +1010,7 @@ def create_asgi_app(
         Route("/api/info", api_info, methods=["GET", "HEAD"]),
         Route("/api/samples", api_samples, methods=["GET", "HEAD"]),
         Route("/api/drills", api_drills, methods=["GET", "HEAD"]),
+        Route("/api/archive/count", api_archive_count, methods=["GET", "HEAD"]),
         Route("/api/openings/search", api_openings_search, methods=["GET", "HEAD"]),
         Route("/api/openings/explore", api_openings_explore, methods=["GET", "HEAD"]),
         Route("/api/{method:str}", api_post_method, methods=["POST"]),
@@ -1014,6 +1106,7 @@ async def _dispatch_stateless(
                 offset: int = 0,
                 mode: str | None = None,
                 query: str | None = None,
+                include_stats: bool = True,
             ) -> dict[str, Any]:
                 return stateless_list_archived_games(
                     sessions.store,
@@ -1022,6 +1115,7 @@ async def _dispatch_stateless(
                     offset=offset,
                     mode=mode,
                     query=query,
+                    include_stats=include_stats,
                     public_web=public_web,
                 )
             return await anyio.to_thread.run_sync(lambda: _list(*args, **kwargs)), True

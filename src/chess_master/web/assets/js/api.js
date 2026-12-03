@@ -27,7 +27,6 @@ export class BridgeUnavailableError extends Error {
 
 const bridge = {
   mode: null,
-  info: null,
 };
 
 const isDesktop = new URLSearchParams(window.location.search).get("desktop") === "1";
@@ -76,10 +75,6 @@ function sessionHeaders(extra = {}) {
 
 export function bridgeMode() {
   return bridge.mode;
-}
-
-export function bridgeInfo() {
-  return bridge.info;
 }
 
 function nativeApi() {
@@ -141,7 +136,7 @@ export async function connect() {
   }
 
   try {
-    bridge.info = await httpHealth();
+    await httpHealth();
     bridge.mode = "http";
     return bridge.mode;
   } catch (error) {

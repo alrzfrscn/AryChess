@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 from contextlib import AsyncExitStack
 import ctypes
@@ -11,9 +12,9 @@ import math
 import os
 from pathlib import Path
 import socket
+import subprocess
 import sys
 import tempfile
-import threading
 import time
 from typing import Any
 
@@ -25,6 +26,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT_DIR / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
+
+from starlette.responses import JSONResponse  # noqa: E402
+from starlette.routing import Route  # noqa: E402
 
 from chess_master.bridge.asgi_app import create_asgi_app  # noqa: E402
 
@@ -138,11 +142,16 @@ async def _timed_request(
     return resp
 
 
+async def _fetch_server_stats(client: httpx.AsyncClient) -> dict[str, Any]:
+    resp = await client.get("/__verify_stats")
+    resp.raise_for_status()
+    return resp.json()
+
+
 async def _run_checks(
-    app: Any,
     base_url: str,
     ws_base: str,
-) -> tuple[list[tuple[str, str]], list[float]]:
+) -> tuple[list[tuple[str, str]], list[float], float]:
     results: list[tuple[str, str]] = []
     latencies_ms: list[float] = []
 
@@ -230,10 +239,9 @@ async def _run_checks(
             r6 = await _timed_request(
                 client,
                 latencies_ms,
-                "POST",
-                "/api/list_archived_games",
-                content='{"args":[],"kwargs":{}}',
-                headers=hdrs,
+                "GET",
+                "/api/archive/count",
+                headers={"X-Chess-Client": hdrs["X-Chess-Client"]},
             )
             for tag, resp in (
                 ("info", r1),
@@ -241,7 +249,7 @@ async def _run_checks(
                 ("drills", r3),
                 ("explore", r4),
                 ("get_game_state", r5),
-                ("list_archived_games", r6),
+                ("archive_count", r6),
             ):
                 assert resp.status_code == 200, (
                     f"boot {idx} {tag} status={resp.status_code}"
@@ -249,8 +257,9 @@ async def _run_checks(
                 assert resp.json().get("ok") is True, f"boot {idx} {tag} not ok"
 
         await asyncio.gather(*(_boot_one(i) for i in range(200)))
-        assert app.state.sessions.active_sessions == 0, (
-            f"Expected 0 active sessions after 200 boots, got {app.state.sessions.active_sessions}"
+        stats = await _fetch_server_stats(client)
+        assert stats["active_sessions"] == 0, (
+            f"Expected 0 active sessions after 200 boots, got {stats['active_sessions']}"
         )
         results.append(
             ("200 concurrent homepage boots (active_sessions == 0)", "PASS")
@@ -300,8 +309,9 @@ async def _run_checks(
                 assert hello_b == {"type": "connected", "room_id": room_id}
                 ws_pairs.append((room_id, ws_w, ws_b))
 
-            assert app.state.hub.connection_count == room_count * 2, (
-                f"Expected {room_count * 2} connections, got {app.state.hub.connection_count}"
+            stats = await _fetch_server_stats(client)
+            assert stats["hub_connections"] == room_count * 2, (
+                f"Expected {room_count * 2} connections, got {stats['hub_connections']}"
             )
 
             async def _play_and_verify(idx: int) -> None:
@@ -333,70 +343,140 @@ async def _run_checks(
 
         # Wait briefly for all 40 disconnects to propagate on the server loop
         for _ in range(40):
-            if app.state.hub.connection_count == 0:
+            stats = await _fetch_server_stats(client)
+            if stats["hub_connections"] == 0:
                 break
             await asyncio.sleep(0.05)
-        assert app.state.hub.connection_count == 0, (
-            f"Expected 0 hub connections after close, got {app.state.hub.connection_count}"
+        assert stats["hub_connections"] == 0, (
+            f"Expected 0 hub connections after close, got {stats['hub_connections']}"
         )
         results.append(
             ("20 concurrent rooms / 40 WebSockets (hub.connection_count == 0)", "PASS")
         )
+        rss_mb = float(stats.get("rss_mb") or 0.0)
 
-    return results, latencies_ms
+    return results, latencies_ms, rss_mb
+
+
+def _run_child_server(db_path: Path) -> int:
+    """Run Uvicorn in a dedicated process so client load never shares the server GIL."""
+
+    app = create_asgi_app(public_web=True, db_path=db_path, rate_limit=False)
+
+    async def _verify_stats(_request: Any) -> JSONResponse:
+        return JSONResponse(
+            {
+                "active_sessions": app.state.sessions.active_sessions,
+                "hub_connections": app.state.hub.connection_count,
+                "rss_mb": _process_rss_mb(),
+            }
+        )
+
+    app.router.routes.insert(0, Route("/__verify_stats", _verify_stats, methods=["GET"]))
+    sock, port = _bind_ephemeral_socket()
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        workers=1,
+        log_level="warning",
+        access_log=False,
+    )
+    server = uvicorn.Server(config)
+
+    async def _verify_shutdown(_request: Any) -> JSONResponse:
+        server.should_exit = True
+        return JSONResponse({"ok": True})
+
+    app.router.routes.insert(0, Route("/__verify_shutdown", _verify_shutdown, methods=["POST"]))
+
+    async def _serve() -> None:
+        # Notify parent once the event loop and sockets are ready to accept.
+        orig_startup = server.startup
+
+        async def _startup_with_signal(sockets: list[socket.socket] | None = None) -> None:
+            await orig_startup(sockets=sockets)
+            print(f"READY {port}", flush=True)
+
+        server.startup = _startup_with_signal  # type: ignore[method-assign]
+        await server.serve(sockets=[sock])
+
+    try:
+        asyncio.run(_serve())
+    finally:
+        sock.close()
+    return 0
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Chess Master public-web verification")
+    parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--db-path", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+
+    if args.serve:
+        if args.db_path is None:
+            raise SystemExit("--db-path is required with --serve")
+        return _run_child_server(args.db_path)
+
     t_start = time.perf_counter()
-    with tempfile.TemporaryDirectory(prefix="chess-master-verify-") as tmpdir:
+    with tempfile.TemporaryDirectory(
+        prefix="chess-master-verify-", ignore_cleanup_errors=True
+    ) as tmpdir:
         tmp_db = Path(tmpdir) / "verify.db"
-        app = create_asgi_app(public_web=True, db_path=tmp_db, rate_limit=False)
-        sock, port = _bind_ephemeral_socket()
-
-        config = uvicorn.Config(
-            app,
-            host="127.0.0.1",
-            port=port,
-            workers=1,
-            log_level="warning",
-            access_log=False,
+        proc = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--serve", "--db-path", str(tmp_db)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
-        server = uvicorn.Server(config)
-        thread = threading.Thread(
-            target=server.run,
-            kwargs={"sockets": [sock]},
-            daemon=True,
-        )
-        thread.start()
-
+        rss_mb = 0.0
         try:
-            deadline = time.monotonic() + 10.0
-            while not server.started and time.monotonic() < deadline:
-                if not thread.is_alive():
-                    raise RuntimeError("Uvicorn server thread exited prematurely")
+            assert proc.stdout is not None
+            ready_line = ""
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                line = proc.stdout.readline()
+                if line:
+                    ready_line = line.strip()
+                    break
+                if proc.poll() is not None:
+                    err = proc.stderr.read() if proc.stderr else ""
+                    raise RuntimeError(f"Server subprocess exited prematurely: {err}")
                 time.sleep(0.02)
-            if not server.started:
-                raise TimeoutError("Timed out waiting for Uvicorn server startup")
-
+            if not ready_line.startswith("READY "):
+                err = proc.stderr.read() if proc.stderr else ""
+                raise TimeoutError(f"Timed out waiting for server startup ({ready_line!r}): {err}")
+            port = int(ready_line.split()[1])
             base_url = f"http://127.0.0.1:{port}"
             ws_base = f"ws://127.0.0.1:{port}"
-            results, latencies_ms = asyncio.run(_run_checks(app, base_url, ws_base))
+            results, latencies_ms, rss_mb = asyncio.run(_run_checks(base_url, ws_base))
+            try:
+                httpx.post(f"{base_url}/__verify_shutdown", timeout=2.0)
+            except httpx.HTTPError:
+                pass
         finally:
-            server.should_exit = True
-            thread.join(timeout=10.0)
-            sock.close()
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=5.0)
 
     elapsed_s = time.perf_counter() - t_start
     p50_ms = _percentile(latencies_ms, 50)
     p95_ms = _percentile(latencies_ms, 95)
-    rss_mb = _process_rss_mb()
 
     print("=== Chess Master Public-Web Verification ===")
     for label, status in results:
         print(f"[{status}] {label}")
     print(f"Total HTTP requests: {len(latencies_ms)}")
     print(f"HTTP latency p50: {p50_ms:.2f} ms | p95: {p95_ms:.2f} ms")
-    print(f"Process RSS memory: {rss_mb:.2f} MB")
+    print(f"Server subprocess RSS memory: {rss_mb:.2f} MB")
     print(f"Elapsed time: {elapsed_s:.2f} s")
     return 0
 

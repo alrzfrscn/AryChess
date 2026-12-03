@@ -307,15 +307,13 @@ class GameStore:
                     by_id[str(item["game_id"])] = item
         return [by_id[gid] for gid in ordered_ids if gid in by_id]
 
-    def list_games(
-        self,
+    @staticmethod
+    def _filter_clause(
         *,
-        limit: int = 50,
-        offset: int = 0,
+        client_id: str | None = None,
         mode: str | None = None,
         query: str | None = None,
-        client_id: str | None = None,
-    ) -> tuple[list[dict[str, Any]], int]:
+    ) -> tuple[str, list[Any]]:
         where: list[str] = []
         params: list[Any] = []
         if client_id:
@@ -332,6 +330,39 @@ class GameStore:
             )
             params.extend([needle, needle, needle, needle, needle])
         clause = f" WHERE {' AND '.join(where)}" if where else ""
+        return clause, params
+
+    def count_games(
+        self,
+        *,
+        client_id: str | None = None,
+        mode: str | None = None,
+        query: str | None = None,
+    ) -> int:
+        """Return total archived games matching optional filters via indexed COUNT(*)."""
+
+        clause, params = self._filter_clause(
+            client_id=client_id, mode=mode, query=query
+        )
+        with self._lock:
+            return int(
+                self._conn.execute(
+                    f"SELECT COUNT(*) FROM games{clause}", params
+                ).fetchone()[0]
+            )
+
+    def list_games(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        mode: str | None = None,
+        query: str | None = None,
+        client_id: str | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        clause, params = self._filter_clause(
+            client_id=client_id, mode=mode, query=query
+        )
         limit = max(1, min(int(limit), 500))
         offset = max(0, int(offset))
         with self._lock:

@@ -88,6 +88,7 @@ __all__ = [
     "MAX_REVIEW_PLIES",
     "build_api_info",
     "is_public_web_env",
+    "stateless_archive_count",
     "stateless_clear_game_archive",
     "stateless_delete_archived_game",
     "stateless_explore_openings",
@@ -1010,12 +1011,12 @@ class ChessMasterApi:
         return self._execute(operation)
 
     # -- game review -----------------------------------------------------
-    def _client_review_request(
+    def _validate_review_options(
         self,
         preset: str,
         options: Mapping[str, Any] | None,
-    ) -> ReviewRequest:
-        """Validate a browser-assisted review request against the session."""
+    ) -> tuple[str, int | None, bool, Mapping[str, Any]]:
+        """Validate review preset, options, fair-play gate and game ply bounds."""
 
         if self._fair_play():
             raise InvalidInputError("Game Review unlocks when the online game is over.")
@@ -1052,7 +1053,17 @@ class ChessMasterApi:
                 f"Game Review supports up to {MAX_REVIEW_PLIES} half-moves (plies).",
                 details={"total_plies": session.total_plies, "max_plies": MAX_REVIEW_PLIES},
             )
+        return preset.strip().lower(), depth, use_book, incoming
 
+    def _client_review_request(
+        self,
+        preset: str,
+        options: Mapping[str, Any] | None,
+    ) -> ReviewRequest:
+        """Validate a browser-assisted review request against the session."""
+
+        clean_preset, depth, use_book, _ = self._validate_review_options(preset, options)
+        session = self._session
         state = session.to_state()
         players = state.get("players") or {}
         baseline_white = None
@@ -1067,7 +1078,7 @@ class ChessMasterApi:
             game_id=session.game_id,
             start_fen=session.start_fen,
             moves=tuple(session.move_ucis()),
-            preset=preset.strip().lower(),
+            preset=clean_preset,
             depth=depth,
             white_name=str((players.get("white") or {}).get("name") or "White"),
             black_name=str((players.get("black") or {}).get("name") or "Black"),
@@ -1222,46 +1233,13 @@ class ChessMasterApi:
                     "Server-side game review is disabled in public web mode. "
                     "Use browser WASM review (prepare_client_review / complete_client_review)."
                 )
-            if self._fair_play():
-                raise InvalidInputError(
-                    "Game Review unlocks when the online game is over.",
-                )
-            if not isinstance(preset, str) or preset.strip().lower() not in REVIEW_PRESETS:
-                raise InvalidInputError(
-                    "Choose a review preset: fast, standard or deep.",
-                    details={"preset": preset, "valid": list(REVIEW_PRESETS)},
-                )
-            if not isinstance(options, Mapping) and options is not None:
-                raise InvalidInputError("Review options must be an object.")
-            incoming = options or {}
-            depth = incoming.get("depth")
-            if depth is not None:
-                if isinstance(depth, bool):
-                    raise InvalidInputError("Review depth must be a whole number.")
-                try:
-                    depth = int(depth)
-                except (TypeError, ValueError) as exc:
-                    raise InvalidInputError("Review depth must be a whole number.") from exc
-                if depth < 6 or depth > CONFIRM_DEPTH_CAP:
-                    raise InvalidInputError(
-                        f"Review depth must be from 6 to {CONFIRM_DEPTH_CAP}."
-                    )
+            clean_preset, depth, use_book, incoming = self._validate_review_options(
+                preset, options
+            )
             force = bool(incoming.get("force", False))
-            use_book = incoming.get("use_book", True)
-            if not isinstance(use_book, bool):
-                raise InvalidInputError("Review use_book must be true or false.")
-            if self._session.total_plies <= 0:
-                raise InvalidInputError(
-                    "Play or import at least one move before running a review."
-                )
-            if self._session.total_plies > MAX_REVIEW_PLIES:
-                raise InvalidInputError(
-                    f"Game Review supports up to {MAX_REVIEW_PLIES} half-moves (plies).",
-                    details={"total_plies": self._session.total_plies, "max_plies": MAX_REVIEW_PLIES},
-                )
             review = self._engine.start_game_review(
                 self._session,
-                preset=preset.strip().lower(),
+                preset=clean_preset,
                 depth=depth,
                 force=force,
                 use_book=use_book,
@@ -1323,6 +1301,7 @@ class ChessMasterApi:
         offset: int = 0,
         mode: str | None = None,
         query: str | None = None,
+        include_stats: bool = True,
     ) -> dict[str, Any]:
         """Return archived games, aggregate stats and database details."""
 
@@ -1334,6 +1313,7 @@ class ChessMasterApi:
                 offset=offset,
                 mode=mode,
                 query=query,
+                include_stats=include_stats,
                 public_web=self._public_web,
             )
         )
@@ -1569,6 +1549,7 @@ def _list_archived_games_data(
     offset: int = 0,
     mode: str | None = None,
     query: str | None = None,
+    include_stats: bool = True,
     public_web: bool = False,
 ) -> dict[str, Any]:
     if isinstance(limit, bool) or isinstance(offset, bool):
@@ -1582,20 +1563,32 @@ def _list_archived_games_data(
         raise InvalidInputError("Archive mode filter must be text.")
     if query is not None and not isinstance(query, str):
         raise InvalidInputError("Archive search must be text.")
-    games, total = store.list_games(
-        limit=clean_limit,
-        offset=clean_offset,
-        mode=mode or None,
-        query=query or None,
-        client_id=client_id,
-    )
-    return {
+    if not isinstance(include_stats, bool):
+        raise InvalidInputError("include_stats must be true or false.")
+    if clean_limit <= 0:
+        games = []
+        total = store.count_games(
+            client_id=client_id,
+            mode=mode or None,
+            query=query or None,
+        )
+    else:
+        games, total = store.list_games(
+            limit=clean_limit,
+            offset=clean_offset,
+            mode=mode or None,
+            query=query or None,
+            client_id=client_id,
+        )
+    payload: dict[str, Any] = {
         "games": [_strip_client_id(game) for game in games],
         "total": total,
-        "stats": store.stats(client_id=client_id),
-        "trend": store.history_trend(client_id=client_id),
-        "db_info": _db_info_payload(store, public_web=public_web),
     }
+    if include_stats:
+        payload["stats"] = store.stats(client_id=client_id)
+        payload["trend"] = store.history_trend(client_id=client_id)
+        payload["db_info"] = _db_info_payload(store, public_web=public_web)
+    return payload
 
 
 def _delete_archived_game_data(
@@ -1887,6 +1880,10 @@ def stateless_set_analysis_options(
     return _run_stateless(operation)
 
 
+def stateless_archive_count(store: GameStore, client_id: str) -> dict[str, Any]:
+    return _run_stateless(lambda: {"total": store.count_games(client_id=client_id)})
+
+
 def stateless_list_archived_games(
     store: GameStore,
     client_id: str,
@@ -1894,6 +1891,7 @@ def stateless_list_archived_games(
     offset: int = 0,
     mode: str | None = None,
     query: str | None = None,
+    include_stats: bool = True,
     *,
     public_web: bool = False,
 ) -> dict[str, Any]:
@@ -1905,6 +1903,7 @@ def stateless_list_archived_games(
             offset=offset,
             mode=mode,
             query=query,
+            include_stats=include_stats,
             public_web=public_web,
         )
     )

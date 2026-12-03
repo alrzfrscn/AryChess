@@ -2,6 +2,8 @@
 
 import { Chess } from "../vendor/chess.js/chess.js";
 
+export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
 export const app = {
   game: null,
   apiInfo: null,

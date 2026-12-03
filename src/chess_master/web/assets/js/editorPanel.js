@@ -1,8 +1,8 @@
 /** Board editor and endgame drill picker for the Import workspace. */
 
 import { Chess, validateFen } from "../vendor/chess.js/chess.js";
+import { START_FEN } from "./state.js";
 
-const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const KINGS_FEN = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
 const WHITE = [
   ["K", "White king"],

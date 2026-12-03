@@ -583,41 +583,4 @@ class WebAppServer:
 def _state_fingerprint(api: ChessMasterApi) -> dict[str, Any]:
     """The smallest payload that tells a browser tab something changed."""
 
-    fast = getattr(api, "_state_fingerprint", None)
-    if callable(fast):
-        return fast()
-    payload = api.get_game_state()
-    state = (payload.get("data") or {}) if isinstance(payload, dict) else {}
-    if not payload.get("ok"):
-        return {"ok": False, "error": (payload.get("error") or {}).get("code")}
-    engine = state.get("engine") or {}
-    evaluation = state.get("evaluation") or {}
-    review = state.get("review") or {}
-    progress = review.get("progress") or {}
-    room = state.get("room") or {}
-    status = state.get("status") or {}
-    return {
-        "ok": True,
-        "game_id": state.get("game_id"),
-        "revision": state.get("revision"),
-        "ply": state.get("ply"),
-        "total_plies": state.get("total_plies"),
-        "status": status.get("state"),
-        "turn": state.get("turn"),
-        "draw_offer_by": status.get("draw_offer_by"),
-        "room_id": room.get("room_id"),
-        "room_status": room.get("status"),
-        "seat": room.get("seat"),
-        "seats": room.get("seats"),
-        "fair_play": room.get("fair_play"),
-        "rematch_available": room.get("rematch_available"),
-        "thinking": bool(engine.get("thinking")),
-        "engine_status": engine.get("status"),
-        "evaluation_updated_at": evaluation.get("updated_at"),
-        "depth": evaluation.get("depth"),
-        "score_text": evaluation.get("score_text"),
-        "review_status": review.get("status"),
-        "review_signature": review.get("signature"),
-        "review_done": progress.get("done"),
-        "review_total": progress.get("total"),
-    }
+    return api._state_fingerprint()

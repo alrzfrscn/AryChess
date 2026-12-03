@@ -1,25 +1,7 @@
 /* ==========================================================================
    Chess Master — Precision Play
-   Tailwind CSS v4 source. Tokens are CSS-first; components are authored in
-   plain CSS so the desktop shell can use precise, stateful selectors.
+   Plain CSS source with CSS custom properties and explicit base reset.
    ========================================================================== */
-
-@import "tailwindcss";
-
-@theme {
-  --font-sans: "Fira Sans", "Segoe UI", sans-serif;
-  --font-mono: "Fira Code", "Cascadia Code", monospace;
-
-  --color-canvas: #080b0f;
-  --color-surface: #10151b;
-  --color-surface-raised: #141b22;
-  --color-jade: #5fd7a4;
-  --color-jade-bright: #8af0c4;
-  --color-brass: #d8b26e;
-  --color-ink: #e8edf1;
-  --color-ink-muted: #8d99a5;
-  --color-line: rgba(255, 255, 255, 0.075);
-}
 
 @font-face {
   font-family: "Fira Sans";
@@ -58,6 +40,8 @@
 }
 
 :root {
+  --font-sans: "Fira Sans", "Segoe UI", sans-serif;
+  --font-mono: "Fira Code", "Cascadia Code", monospace;
   --bg: #080b0f;
   --panel: #10151b;
   --panel-raised: #141b22;
@@ -115,8 +99,104 @@
   --board-dark: #8ca2ad;
 }
 
-* {
-  box-sizing: border-box;
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    box-sizing: border-box;
+    border: 0 solid;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    tab-size: 4;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  b,
+  strong {
+    font-weight: bolder;
+  }
+
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-size: 1em;
+  }
+
+  small {
+    font-size: 80%;
+  }
+
+  ol,
+  ul,
+  menu {
+    list-style: none;
+  }
+
+  img,
+  svg,
+  video,
+  canvas,
+  audio,
+  iframe,
+  embed,
+  object {
+    display: block;
+    vertical-align: middle;
+  }
+
+  img,
+  video {
+    max-width: 100%;
+    height: auto;
+  }
+
+  button,
+  input,
+  select,
+  optgroup,
+  textarea {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    opacity: 1;
+    background-color: transparent;
+    border-radius: 0;
+  }
+
+  textarea {
+    resize: vertical;
+  }
+
+  button,
+  input:where([type="button"], [type="reset"], [type="submit"]) {
+    appearance: button;
+  }
+
+  ::-webkit-search-decoration {
+    -webkit-appearance: none;
+  }
 }
 
 html,

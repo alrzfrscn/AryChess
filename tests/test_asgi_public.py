@@ -721,3 +721,42 @@ def test_rate_limiter_enforces_limits_and_toggles(
         assert limiter._consume(f"10.0.0.{i}", "get_game_state", 100.0) is None
     assert len(limiter._buckets) == 3
     assert list(limiter._buckets.keys()) == ["10.0.0.7", "10.0.0.8", "10.0.0.9"]
+
+
+def test_archive_count_and_stateless_boot_caches(tmp_path: Path) -> None:
+    app = create_asgi_app(
+        public_web=True, db_path=tmp_path / "boot-cache.db", rate_limit=False
+    )
+    with TestClient(app) as client:
+        r_bad = client.get("/api/archive/count", headers={"X-Chess-Client": "local"})
+        assert r_bad.status_code == 400
+        assert r_bad.json()["error"]["code"] == "invalid_client"
+
+        r_count = client.get("/api/archive/count", headers={"X-Chess-Client": "v-cache-1"})
+        assert r_count.status_code == 200
+        assert r_count.json() == {"ok": True, "data": {"total": 0}, "error": None}
+
+        # Empty-move explorer hits pre-serialized start payload
+        r_start = client.get("/api/openings/explore")
+        assert r_start.status_code == 200
+        assert r_start.json()["data"]["in_book"] is True
+
+        # Stateless initial game state stamps distinct game_id & token.game_id
+        st1, s1 = _post(client, "get_game_state", session="c-tab-1", visitor="v-cache-1")
+        st2, s2 = _post(client, "get_game_state", session="c-tab-2", visitor="v-cache-1")
+        assert st1 == 200 and st2 == 200
+        gid1 = s1["data"]["game_id"]
+        gid2 = s2["data"]["game_id"]
+        assert gid1 != gid2
+        assert s1["data"]["evaluation"]["token"]["game_id"] == gid1
+        assert s2["data"]["evaluation"]["token"]["game_id"] == gid2
+        assert app.state.sessions.active_sessions == 0
+
+        # Save a game and verify /api/archive/count reflects it
+        _post(client, "make_move", "e4", session="c-tab-1", visitor="v-cache-1")
+        _post(client, "save_current_game", session="c-tab-1", visitor="v-cache-1")
+        r_count_after = client.get(
+            "/api/archive/count", headers={"X-Chess-Client": "v-cache-1"}
+        )
+        assert r_count_after.status_code == 200
+        assert r_count_after.json()["data"]["total"] == 1

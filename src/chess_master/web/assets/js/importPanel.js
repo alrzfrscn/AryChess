@@ -1,10 +1,8 @@
 /** Import, quick-load and export drawer. */
 
 import { call, detailLines, errorMessage } from "./api.js";
-import { exportFilename, player } from "./state.js";
+import { exportFilename, player, START_FEN } from "./state.js";
 import { copyText, downloadText, toast } from "./ui.js";
-
-const FEN_PLACEHOLDER = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 const FORMAT_COPY = {
   pgn: {
@@ -19,7 +17,7 @@ const FORMAT_COPY = {
     hint: "Standard FEN · side to move included",
     button: "Load FEN",
     busy: "Setting position…",
-    placeholder: FEN_PLACEHOLDER,
+    placeholder: START_FEN,
   },
 };
 

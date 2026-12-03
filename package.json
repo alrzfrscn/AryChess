@@ -3,20 +3,18 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Build tooling for the Chess Master web UI (Tailwind v4 + Chessground + chess.js).",
+  "description": "Build tooling for the Chess Master web UI (Chessground + chess.js + Stockfish WASM).",
   "scripts": {
     "vendor": "node scripts/sync_vendor.mjs",
-    "css": "tailwindcss -i src/chess_master/web/src/styles.css -o src/chess_master/web/assets/css/app.css --minify",
+    "css": "node scripts/build_css.mjs",
     "build": "npm run vendor && npm run css",
-    "watch": "tailwindcss -i src/chess_master/web/src/styles.css -o src/chess_master/web/assets/css/app.css --watch",
+    "watch": "node scripts/build_css.mjs --watch",
     "test:js": "node --test tests/js/*.mjs"
   },
   "devDependencies": {
-    "@tailwindcss/cli": "^4.1.0",
     "chess.js": "1.4.0",
     "chessground": "9.2.1",
-    "stockfish": "^19.0.1",
-    "tailwindcss": "^4.1.0"
+    "stockfish": "^19.0.1"
   },
   "main": "index.js",
   "directories": {

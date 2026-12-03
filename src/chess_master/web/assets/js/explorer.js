@@ -4,16 +4,8 @@
 
 import { bridgeMode, call, getJson } from "./api.js";
 import { Chess } from "../vendor/chess.js/chess.js";
-import { app, canHumanMove } from "./state.js";
-
-const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = text;
-  return node;
-}
+import { app, canHumanMove, START_FEN } from "./state.js";
+import { el } from "./ui.js";
 
 export class OpeningExplorer {
   constructor({ onPlay, onStudyLine, onHoverArrow, onClearArrow } = {}) {
@@ -238,26 +230,26 @@ export class OpeningExplorer {
     if (container) {
       const fragment = document.createDocumentFragment();
       for (const item of continuations) {
-        const button = element("button", "opening-move");
+        const button = el("button", "opening-move");
         button.type = "button";
         button.dataset.uci = item.uci;
         button.dataset.from = item.from;
         button.dataset.to = item.to;
         button.title = `${item.san} — ${item.full_name || item.name} · ${item.line_count} lines (${item.share_pct}%)`;
 
-        const san = element("span", "opening-move-san", item.san);
-        const body = element("span", "opening-move-body");
-        const line = element("span", "opening-move-line");
+        const san = el("span", "opening-move-san", item.san);
+        const body = el("span", "opening-move-body");
+        const line = el("span", "opening-move-line");
         line.append(
-          element("span", "opening-move-name", item.full_name || item.name || item.san),
-          element("span", "opening-move-count", String(item.line_count)),
+          el("span", "opening-move-name", item.full_name || item.name || item.san),
+          el("span", "opening-move-count", String(item.line_count)),
         );
-        const bar = element("span", "opening-move-bar");
+        const bar = el("span", "opening-move-bar");
         const fill = document.createElement("i");
         fill.style.width = `${Math.max(2, Math.min(100, Number(item.share_pct) || 0))}%`;
         bar.append(fill);
         body.append(line, bar);
-        button.append(san, body, element("span", "opening-move-pct", `${item.share_pct}%`));
+        button.append(san, body, el("span", "opening-move-pct", `${item.share_pct}%`));
         fragment.append(button);
       }
       container.replaceChildren(fragment);
@@ -271,20 +263,20 @@ export class OpeningExplorer {
     if (!container) return;
     const fragment = document.createDocumentFragment();
     for (const opening of openings) {
-      const button = element("button", "opening-result");
+      const button = el("button", "opening-result");
       button.type = "button";
       button.dataset.line = opening.uci_line || "";
       button.dataset.label = opening.full_name || opening.name || "";
       button.title = `${opening.full_name} · ${opening.ply_count} plies`;
       button.append(
-        element("span", "opening-result-eco", opening.eco || "—"),
-        element("span", "opening-result-name", opening.full_name || opening.name),
-        element("span", "opening-result-plies", `${opening.ply_count}p`),
+        el("span", "opening-result-eco", opening.eco || "—"),
+        el("span", "opening-result-name", opening.full_name || opening.name),
+        el("span", "opening-result-plies", `${opening.ply_count}p`),
       );
       fragment.append(button);
     }
     if (!openings.length) {
-      fragment.append(element("p", "opening-empty", "No opening matched that search."));
+      fragment.append(el("p", "opening-empty", "No opening matched that search."));
     }
     container.replaceChildren(fragment);
     container.hidden = false;

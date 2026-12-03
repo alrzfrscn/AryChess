@@ -7,7 +7,7 @@ from typing import Any
 
 import chess
 
-from chess_master.models.game import MoveRecord
+from chess_master.models.game import PIECE_VALUES, MoveRecord
 
 __all__ = [
     "PIECE_VALUES",
@@ -16,15 +16,6 @@ __all__ = [
     "material_summary",
     "piece_letter",
 ]
-
-PIECE_VALUES: dict[int, int] = {
-    chess.PAWN: 1,
-    chess.KNIGHT: 3,
-    chess.BISHOP: 3,
-    chess.ROOK: 5,
-    chess.QUEEN: 9,
-    chess.KING: 0,
-}
 
 _LETTERS: dict[int, str] = {
     chess.PAWN: "p",

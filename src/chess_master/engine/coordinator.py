@@ -170,15 +170,6 @@ class EngineCoordinator:
                 "detached": self._detached,
             }
 
-    def set_options(self, **options: Any) -> dict[str, Any]:
-        with self._lock:
-            for key in ("enabled", "arrows", "depth", "multipv"):
-                if key in options and options[key] is not None:
-                    self._options[key] = options[key]
-            self._analysis = None
-            self._analysis_scheduled = None
-            return dict(self._options)
-
     @staticmethod
     def token_for(session: "GameSession") -> EngineToken:
         return EngineToken(

@@ -1,5 +1,22 @@
 /** Reusable interface controllers: tabs, toasts, dialogs, clipboard. */
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+export function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+export function svgEl(tag, attributes = {}) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    node.setAttribute(key, String(value));
+  }
+  return node;
+}
+
 const TOAST_ICONS = {
   info: "#i-info",
   success: "#i-check-circle",

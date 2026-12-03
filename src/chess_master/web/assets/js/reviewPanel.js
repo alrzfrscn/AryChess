@@ -5,7 +5,8 @@
 import { bridgeMode, call, errorMessage, shareGameUrl } from "./api.js";
 import { Chess } from "../vendor/chess.js/chess.js";
 import { sound } from "./sound.js";
-import { copyText, toast } from "./ui.js";
+import { initials } from "./state.js";
+import { copyText, el, svgEl, toast } from "./ui.js";
 
 const PRESET_DEPTH = { fast: 10, standard: 14, deep: 16 };
 
@@ -48,7 +49,6 @@ const PHASE_LABEL = {
 };
 
 const CHART = { width: 320, height: 140, padL: 10, padR: 10, padT: 12, padB: 18 };
-const SVG_NS = "http://www.w3.org/2000/svg";
 
 function number(value, digits = 1) {
   const numeric = Number(value);
@@ -58,19 +58,6 @@ function number(value, digits = 1) {
 function percent(value, digits = 1) {
   const numeric = number(value, digits);
   return numeric === null ? "—" : `${numeric}%`;
-}
-
-function initials(name) {
-  const words = String(name || "")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (!words.length) return "?";
-  return words
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join("")
-    .toUpperCase();
 }
 
 /** White-POV evaluation in the compact Chess.com form. */
@@ -137,26 +124,11 @@ function moverWin(winWhite, color) {
   return color === "black" ? 100 - value : value;
 }
 
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined && text !== null) node.textContent = text;
-  return node;
-}
-
-function svg(tag, attributes = {}) {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attributes)) {
-    node.setAttribute(key, String(value));
-  }
-  return node;
-}
-
 function bookGlyph() {
-  const node = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+  const node = svgEl("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
   node.append(
-    svg("path", { d: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z" }),
-    svg("path", { d: "M4 5.5v15A2.5 2.5 0 0 0 6.5 23H20" }),
+    svgEl("path", { d: "M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z" }),
+    svgEl("path", { d: "M4 5.5v15A2.5 2.5 0 0 0 6.5 23H20" }),
   );
   return node;
 }
@@ -177,7 +149,6 @@ export class ReviewPanel {
     this.clientActive = false;
     this.clientCancelled = false;
     this.clientRunId = 0;
-    this.clientReview = null;
     this.game = null;
     this.gameId = null;
     this.lineKey = "";
@@ -360,7 +331,6 @@ export class ReviewPanel {
     this.filter = null;
     this.currentMove = null;
     this.preview = null;
-    this.clientReview = null;
   }
 
   clearRetryLocal() {
@@ -402,7 +372,6 @@ export class ReviewPanel {
   }
 
   setClientReview(review) {
-    this.clientReview = review;
     this.review = review;
     this.lastKey = "";
     this.render();
@@ -534,19 +503,11 @@ export class ReviewPanel {
      Advantage chart
      -------------------------------------------------------------------- */
 
-  // Exact ply match first; otherwise fall back to the clamped index.
-  pointAtPly(ply) {
-    const points = this.report?.eval_chart?.points || [];
-    if (!points.length) return null;
-    const target = Math.max(0, Math.min(points.length - 1, Number(ply) || 0));
-    return points.find((point) => point.ply === Number(ply)) || points[target];
-  }
-
   renderChart() {
-    const svgEl = this.refs.chart;
+    const chart = this.refs.chart;
     const points = this.report?.eval_chart?.points || [];
-    if (!svgEl) return;
-    svgEl.replaceChildren();
+    if (!chart) return;
+    chart.replaceChildren();
     if (points.length < 2) {
       if (this.refs.chartPly) this.refs.chartPly.textContent = "No curve";
       if (this.refs.chartEval) this.refs.chartEval.textContent = "—";
@@ -561,14 +522,14 @@ export class ReviewPanel {
     const x = (index) => padL + (total ? (index / total) * plotW : plotW / 2);
     const y = (win) => padT + (1 - Math.max(0, Math.min(100, Number(win))) / 100) * plotH;
 
-    const defs = svg("defs");
+    const defs = svgEl("defs");
     for (const [id, top] of [
       ["review-chart-top", 0],
       ["review-chart-bottom", 1],
     ]) {
-      const clip = svg("clipPath", { id });
+      const clip = svgEl("clipPath", { id });
       clip.append(
-        svg("rect", {
+        svgEl("rect", {
           x: 0,
           y: top ? midY : padT,
           width,
@@ -577,11 +538,11 @@ export class ReviewPanel {
       );
       defs.append(clip);
     }
-    svgEl.append(defs);
+    chart.append(defs);
 
     for (const value of [0, 25, 50, 75, 100]) {
-      svgEl.append(
-        svg("line", {
+      chart.append(
+        svgEl("line", {
           x1: padL,
           x2: padL + plotW,
           y1: y(value),
@@ -596,45 +557,45 @@ export class ReviewPanel {
       .join(" ");
     const band = `${curve} L${x(total).toFixed(2)},${midY.toFixed(2)} L${x(0).toFixed(2)},${midY.toFixed(2)} Z`;
 
-    const whiteArea = svg("path", {
+    const whiteArea = svgEl("path", {
       d: band,
       class: "review-chart-area-white",
       "clip-path": "url(#review-chart-top)",
     });
-    const blackArea = svg("path", {
+    const blackArea = svgEl("path", {
       d: band,
       class: "review-chart-area-black",
       "clip-path": "url(#review-chart-bottom)",
     });
-    svgEl.append(whiteArea, blackArea);
-    svgEl.append(svg("path", { d: curve, class: "review-chart-line" }));
+    chart.append(whiteArea, blackArea);
+    chart.append(svgEl("path", { d: curve, class: "review-chart-line" }));
 
     points.forEach((point, index) => {
       if (!KEY_MOMENT_CLASSES.has(point.classification)) return;
-      const dot = svg("circle", {
+      const dot = svgEl("circle", {
         cx: x(index),
         cy: y(point.win_prob_white),
         r: 3.6,
         class: `review-chart-dot review-class-${point.classification}`,
       });
-      const title = svg("title");
+      const title = svgEl("title");
       title.textContent = `${moveLabel(point)} · ${formatEval(point.eval_cp, point.mate)} · ${CLASS_META[point.classification]?.label || point.classification}`;
       dot.append(title);
-      svgEl.append(dot);
+      chart.append(dot);
     });
 
     const currentIndex = Math.max(0, Math.min(total, Number(this.game?.ply) || 0));
     const currentPoint = points[currentIndex] || points[0];
     const currentX = x(currentIndex);
-    svgEl.append(
-      svg("line", {
+    chart.append(
+      svgEl("line", {
         x1: currentX,
         x2: currentX,
         y1: padT,
         y2: padT + plotH,
         class: "review-chart-playhead",
       }),
-      svg("circle", {
+      svgEl("circle", {
         cx: currentX,
         cy: y(currentPoint.win_prob_white),
         r: 3.2,
@@ -647,7 +608,7 @@ export class ReviewPanel {
     for (let index = 0; index <= total; index += 1) {
       const left = index === 0 ? x(0) : (x(index - 1) + x(index)) / 2;
       const right = index === total ? x(total) : (x(index) + x(index + 1)) / 2;
-      const hit = svg("rect", {
+      const hit = svgEl("rect", {
         x: left,
         y: padT,
         width: Math.max(1, right - left),
@@ -656,24 +617,24 @@ export class ReviewPanel {
         "data-ply": points[index].ply,
         "data-index": index,
       });
-      svgEl.append(hit);
+      chart.append(hit);
     }
 
-    svgEl.onpointermove = (event) => {
+    chart.onpointermove = (event) => {
       const hit = event.target.closest?.("rect[data-ply]");
       if (!hit) return;
       const index = Math.max(0, Math.min(total, Number(hit.dataset.index) || 0));
       this.showChartTooltip(points[index], x(index));
     };
-    svgEl.onpointerleave = () => this.hideChartTooltip();
-    svgEl.onclick = (event) => {
+    chart.onpointerleave = () => this.hideChartTooltip();
+    chart.onclick = (event) => {
       const hit = event.target.closest?.("rect[data-ply]");
       if (!hit) return;
       this.hideChartTooltip();
       this.onNavigate(Number(hit.dataset.ply));
       this.revealCoach();
     };
-    svgEl.onkeydown = (event) => {
+    chart.onkeydown = (event) => {
       const ply = Number(this.game?.ply) || 0;
       if (event.key === "ArrowLeft") {
         event.preventDefault();
@@ -697,8 +658,8 @@ export class ReviewPanel {
     const tooltip = this.refs.chartTooltip;
     const wrap = this.refs.chartWrap;
     if (!tooltip || !wrap) return;
-    const head = element("strong", "chart-tooltip-move", moveLabel(point));
-    const meta = element(
+    const head = el("strong", "chart-tooltip-move", moveLabel(point));
+    const meta = el(
       "span",
       "chart-tooltip-meta",
       `${formatEval(point.eval_cp, point.mate)} · ${point.classification ? CLASS_META[point.classification]?.label || point.classification : "Starting position"}`,
@@ -1288,45 +1249,45 @@ export class ReviewPanel {
         (color === "white" ? "White" : "Black");
       const accuracy = player.accuracy === null || player.accuracy === undefined ? "—" : percent(player.accuracy);
 
-      const card = element("article", `review-player review-player-${color}`);
+      const card = el("article", `review-player review-player-${color}`);
       if (leader === color) card.classList.add("is-leader");
 
-      const head = element("div", "review-player-head");
-      const avatar = element("span", "review-avatar", initials(name));
-      const identity = element("div", "review-player-id");
+      const head = el("div", "review-player-head");
+      const avatar = el("span", "review-avatar", initials(name, color));
+      const identity = el("div", "review-player-id");
       identity.append(
-        element("strong", null, name),
-        element(
+        el("strong", null, name),
+        el(
           "span",
           null,
           `${color === "white" ? "White" : "Black"} · ${player.moves || 0} moves`,
         ),
       );
-      const elo = element(
+      const elo = el(
         "span",
         "review-elo",
         player.estimated_elo?.elo ? `≈ ${player.estimated_elo.elo}` : "—",
       );
       head.append(avatar, identity, elo);
 
-      const accuracyRow = element("div", "review-accuracy-row");
+      const accuracyRow = el("div", "review-accuracy-row");
       accuracyRow.append(
-        element("span", "review-accuracy-label", "Accuracy"),
-        element("strong", "review-accuracy-value", accuracy),
+        el("span", "review-accuracy-label", "Accuracy"),
+        el("strong", "review-accuracy-value", accuracy),
       );
 
-      const stats = element("div", "review-player-stats");
+      const stats = el("div", "review-player-stats");
       for (const [label, value] of [
         ["ACPL", player.acpl === null || player.acpl === undefined ? "—" : number(player.acpl, 1)],
         ["Graded", String(player.graded_moves ?? 0)],
         ["Best", String(player.counts?.best ?? 0)],
       ]) {
-        const cell = element("span");
-        cell.append(element("span", null, label), element("b", null, value));
+        const cell = el("span");
+        cell.append(el("span", null, label), el("b", null, value));
         stats.append(cell);
       }
 
-      const phases = element("div", "review-phases");
+      const phases = el("div", "review-phases");
       for (const [key, label] of [
         ["opening", "Opening"],
         ["middlegame", "Middlegame"],
@@ -1335,11 +1296,11 @@ export class ReviewPanel {
         const phase = player.phases?.[key] || {};
         const phaseMoves = Number(phase.moves || 0);
         const phaseAccuracy = phaseMoves > 0 ? percent(phase.accuracy) : "—";
-        const row = element("div", "review-phase");
-        const copy = element("span", "review-phase-copy");
-        copy.append(element("span", null, label), element("b", null, phaseAccuracy));
-        const bar = element("span", "review-phase-bar");
-        const fill = element("i");
+        const row = el("div", "review-phase");
+        const copy = el("span", "review-phase-copy");
+        copy.append(el("span", null, label), el("b", null, phaseAccuracy));
+        const bar = el("span", "review-phase-bar");
+        const fill = el("i");
         fill.style.width = `${phaseMoves > 0 ? Math.max(0, Math.min(100, Number(phase.accuracy) || 0)) : 0}%`;
         bar.append(fill);
         row.append(copy, bar);
@@ -1508,7 +1469,7 @@ export class ReviewPanel {
         box.color === "white" ? "#e8edf1" : "#141b22",
         "rgba(255, 255, 255, 0.14)",
       );
-      write(initials(name), box.x + 45, 247, 16, 700, box.color === "white" ? "#0a0f13" : "#e8edf1", "center");
+      write(initials(name, box.color), box.x + 45, 247, 16, 700, box.color === "white" ? "#0a0f13" : "#e8edf1", "center");
       write(name, box.x + 80, 240, 19, 600, "#e8edf1");
       write(box.label, box.x + 80, 262, 11, 600, "#5e6b77", "left", mono);
       write("ACCURACY", box.x + 24, 306, 11, 600, "#8d99a5", "left", mono);
@@ -1601,14 +1562,14 @@ export class ReviewPanel {
       const whiteCount = Number(white[key] || 0);
       const blackCount = Number(black[key] || 0);
       const total = whiteCount + blackCount;
-      const row = element("div", `matrix-row review-class-${key}`);
+      const row = el("div", `matrix-row review-class-${key}`);
       row.dataset.matrixTier = key;
       row.setAttribute("role", "button");
       row.tabIndex = total ? 0 : -1;
       if (!total) row.setAttribute("aria-disabled", "true");
       if (this.filter?.tier === key) row.classList.add("is-filtered");
 
-      const whiteButton = element("button", "matrix-count matrix-count-white", String(whiteCount));
+      const whiteButton = el("button", "matrix-count matrix-count-white", String(whiteCount));
       whiteButton.type = "button";
       whiteButton.dataset.matrixColor = "white";
       whiteButton.dataset.matrixTier = key;
@@ -1618,13 +1579,13 @@ export class ReviewPanel {
         `${whiteCount} ${meta.label} ${whiteCount === 1 ? "move" : "moves"} for White`,
       );
 
-      const tier = element("span", "matrix-tier");
-      const icon = element("span", "matrix-icon");
+      const tier = el("span", "matrix-tier");
+      const icon = el("span", "matrix-icon");
       if (key === "book") icon.append(bookGlyph());
       else icon.textContent = meta.symbol;
-      tier.append(icon, element("span", "matrix-label", meta.label));
+      tier.append(icon, el("span", "matrix-label", meta.label));
 
-      const blackButton = element("button", "matrix-count matrix-count-black", String(blackCount));
+      const blackButton = el("button", "matrix-count matrix-count-black", String(blackCount));
       blackButton.type = "button";
       blackButton.dataset.matrixColor = "black";
       blackButton.dataset.matrixTier = key;
@@ -1751,18 +1712,18 @@ export class ReviewPanel {
       if (move.is_forced) row.classList.add("is-forced");
       if (move.ply === current) row.classList.add("is-current");
 
-      const index = element(
+      const index = el(
         "span",
         "review-move-index",
         move.color === "white" ? `${move.move_number}.` : `${move.move_number}…`,
       );
-      const san = element("strong", "review-move-san", move.san || move.uci || "—");
-      const grade = element(
+      const san = el("strong", "review-move-san", move.san || move.uci || "—");
+      const grade = el(
         "span",
         "review-move-grade",
         `${meta.symbol} ${meta.label}${move.is_forced ? " · forced" : ""}`,
       );
-      const loss = element(
+      const loss = el(
         "span",
         "review-move-loss",
         move.is_book || move.win_loss === null || move.win_loss === undefined

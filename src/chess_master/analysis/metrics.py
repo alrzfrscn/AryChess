@@ -14,6 +14,8 @@ from typing import Any
 
 import chess
 
+from chess_master.models.game import PIECE_VALUES
+
 __all__ = [
     "ACPL_TRIM_MIN_MOVES",
     "ACPL_TRIM_FRACTION",
@@ -51,15 +53,6 @@ CLASSIFICATION_KEYS = (
     "miss",
     "blunder",
 )
-
-_PIECE_VALUES = {
-    chess.PAWN: 1,
-    chess.KNIGHT: 3,
-    chess.BISHOP: 3,
-    chess.ROOK: 5,
-    chess.QUEEN: 9,
-    chess.KING: 0,
-}
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -137,8 +130,8 @@ def aggregate_accuracy(
 def _non_pawn_material(board: chess.Board) -> int:
     total = 0
     for piece_type in (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN):
-        total += len(board.pieces(piece_type, chess.WHITE)) * _PIECE_VALUES[piece_type]
-        total += len(board.pieces(piece_type, chess.BLACK)) * _PIECE_VALUES[piece_type]
+        total += len(board.pieces(piece_type, chess.WHITE)) * PIECE_VALUES[piece_type]
+        total += len(board.pieces(piece_type, chess.BLACK)) * PIECE_VALUES[piece_type]
     return total
 
 

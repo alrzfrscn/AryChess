@@ -1,29 +1,14 @@
 /** Local archive dashboard: KPI strip, performance trend, filters and actions. */
 
-import { bridgeMode, call, errorMessage, shareGameUrl } from "./api.js";
-import { askConfirm, copyText, downloadText, toast } from "./ui.js";
+import { bridgeMode, call, errorMessage, getJson, shareGameUrl } from "./api.js";
+import { app } from "./state.js";
+import { askConfirm, copyText, downloadText, el, svgEl, toast } from "./ui.js";
 
-const SVG_NS = "http://www.w3.org/2000/svg";
 const MODE_LABEL = {
   stockfish: "Stockfish",
   pass_play: "Pass & Play",
   import: "Imported",
 };
-
-function node(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text !== undefined && text !== null) element.textContent = text;
-  return element;
-}
-
-function svgNode(tag, attributes = {}) {
-  const element = document.createElementNS(SVG_NS, tag);
-  for (const [key, value] of Object.entries(attributes)) {
-    element.setAttribute(key, String(value));
-  }
-  return element;
-}
 
 function formatDate(value) {
   const date = new Date(value);
@@ -76,7 +61,7 @@ function reviewPill(summary, tone) {
   const parts = [];
   if (summary.accuracy !== null) parts.push(`${Number(summary.accuracy).toFixed(1)}%`);
   if (summary.elo !== null) parts.push(`≈${summary.elo}`);
-  return node("span", `history-review-pill ${tone}`, `${summary.label} ${parts.join(" · ")}`);
+  return el("span", `history-review-pill ${tone}`, `${summary.label} ${parts.join(" · ")}`);
 }
 
 export class HistoryPanel {
@@ -191,7 +176,20 @@ export class HistoryPanel {
 
   async refreshCount() {
     try {
-      const data = await call("list_archived_games", 1, 0);
+      let data;
+      if (bridgeMode() === "http" && Boolean(app.apiInfo?.capabilities?.stateless_get)) {
+        try {
+          data = await getJson("/api/archive/count");
+        } catch (error) {
+          if (error && error.status === 404) {
+            data = await call("list_archived_games", 0, 0, null, null, false);
+          } else {
+            throw error;
+          }
+        }
+      } else {
+        data = await call("list_archived_games", 0, 0, null, null, false);
+      }
       this.setCount(data.total);
     } catch {
       // A missing count is cosmetic; the panel reports real errors.
@@ -244,7 +242,7 @@ export class HistoryPanel {
 
     for (const ratio of [0.25, 0.5, 0.75]) {
       container.append(
-        svgNode("line", {
+        svgEl("line", {
           x1: padX,
           x2: width - padX,
           y1: padY + ratio * (height - padY * 2),
@@ -275,14 +273,14 @@ export class HistoryPanel {
         const px = x(index);
         const py = yAt(value);
         points.push(`${px.toFixed(1)},${py.toFixed(1)}`);
-        const dot = svgNode("circle", { cx: px, cy: py, r: 2.8, class: `history-trend-dot ${dotClass}` });
-        const title = svgNode("title");
+        const dot = svgEl("circle", { cx: px, cy: py, r: 2.8, class: `history-trend-dot ${dotClass}` });
+        const title = svgEl("title");
         title.textContent = `${formatDate(point.date)} · ${point.white_name || "White"} vs ${point.black_name || "Black"} · ${Math.round(value)}`;
         dot.append(title);
         container.append(dot);
       });
       if (points.length > 1) {
-        container.append(svgNode("polyline", { points: points.join(" "), class: lineClass }));
+        container.append(svgEl("polyline", { points: points.join(" "), class: lineClass }));
       }
     };
 
@@ -325,53 +323,53 @@ export class HistoryPanel {
   }
 
   row(row) {
-    const article = node("article", "history-row");
+    const article = el("article", "history-row");
     article.dataset.gameId = row.game_id;
 
-    const top = node("div", "history-row-top");
-    const mode = node(
+    const top = el("div", "history-row-top");
+    const mode = el(
       "span",
       "history-mode-badge",
       row.mode === "stockfish" && row.bot_elo
         ? `${MODE_LABEL.stockfish} ${row.bot_elo}`
         : MODE_LABEL[row.mode] || cleanLabel(row.mode) || "Game",
     );
-    const time = node("span", "history-tc-pill", row.time_control || "Unlimited");
-    const date = node("span", "history-row-date", formatDate(row.updated_at || row.created_at));
-    const result = node(
+    const time = el("span", "history-tc-pill", row.time_control || "Unlimited");
+    const date = el("span", "history-row-date", formatDate(row.updated_at || row.created_at));
+    const result = el(
       "span",
       `history-result-badge ${resultTone(row)}`.trim(),
       resultText(row),
     );
     top.append(mode, time, date, result);
 
-    const title = node("p", "history-row-title");
+    const title = el("p", "history-row-title");
     title.append(
-      node("span", null, row.white_name || "White"),
-      node("span", "vs", "vs"),
-      node("span", null, row.black_name || "Black"),
+      el("span", null, row.white_name || "White"),
+      el("span", "vs", "vs"),
+      el("span", null, row.black_name || "Black"),
     );
 
-    const meta = node("p", "history-row-meta");
+    const meta = el("p", "history-row-meta");
     if (row.opening_eco || row.opening_name) {
       meta.append(
-        node(
+        el(
           "span",
           null,
           [row.opening_eco, row.opening_name || "Opening"].filter(Boolean).join(" · "),
         ),
       );
     } else {
-      meta.append(node("span", null, "Opening not recognised"));
+      meta.append(el("span", null, "Opening not recognised"));
     }
-    meta.append(node("span", null, `${row.total_plies || 0} plies`));
+    meta.append(el("span", null, `${row.total_plies || 0} plies`));
     if (row.termination_reason) {
-      meta.append(node("span", "history-reason", cleanLabel(row.termination_reason)));
+      meta.append(el("span", "history-reason", cleanLabel(row.termination_reason)));
     }
 
     article.append(top, title, meta);
 
-    const pills = node("div", "history-review-pills");
+    const pills = el("div", "history-review-pills");
     const white = reviewPill(
       {
         label: "W",
@@ -391,14 +389,14 @@ export class HistoryPanel {
     if (white) pills.append(white);
     if (black) pills.append(black);
     if (Number(row.brilliant_count) > 0) {
-      pills.append(node("span", "history-review-pill is-brilliant", `★ ${row.brilliant_count} brilliant`));
+      pills.append(el("span", "history-review-pill is-brilliant", `★ ${row.brilliant_count} brilliant`));
     }
     if (row.review_signature && !white && !black) {
-      pills.append(node("span", "history-review-pill", "Reviewed"));
+      pills.append(el("span", "history-review-pill", "Reviewed"));
     }
     if (pills.children.length) article.append(pills);
 
-    const actions = node("div", "history-row-actions");
+    const actions = el("div", "history-row-actions");
     for (const [action, label, variant] of [
       ["open", "Open", "btn-quiet"],
       ["review", "Review", "btn-quiet"],
@@ -407,7 +405,7 @@ export class HistoryPanel {
       ...(bridgeMode() === "native" ? [] : [["share", "Copy link", "btn-quiet"]]),
       ["delete", "Delete", "btn-danger"],
     ]) {
-      const button = node("button", `btn ${variant} btn-compact`, label);
+      const button = el("button", `btn ${variant} btn-compact`, label);
       button.type = "button";
       button.dataset.historyAction = action;
       button.dataset.historyGame = row.game_id;

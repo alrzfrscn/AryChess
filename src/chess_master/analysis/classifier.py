@@ -14,6 +14,7 @@ from typing import Any, Mapping, Sequence
 import chess
 
 from chess_master.analysis.winprob import review_win_probability
+from chess_master.models.game import PIECE_VALUES
 
 __all__ = [
     "CLASSIFICATION_LABELS",
@@ -65,15 +66,6 @@ CLASSIFICATION_LABELS = {
     "blunder": "Blunder",
 }
 
-_PIECE_VALUES = {
-    chess.PAWN: 1,
-    chess.KNIGHT: 3,
-    chess.BISHOP: 3,
-    chess.ROOK: 5,
-    chess.QUEEN: 9,
-    chess.KING: 0,
-}
-
 _PIECE_NAMES = {
     chess.PAWN: "pawn",
     chess.KNIGHT: "knight",
@@ -85,7 +77,7 @@ _PIECE_NAMES = {
 
 
 def _value(piece: chess.Piece | None) -> int:
-    return 0 if piece is None else _PIECE_VALUES[piece.piece_type]
+    return 0 if piece is None else PIECE_VALUES[piece.piece_type]
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -174,7 +166,7 @@ def _captured_value_by_move(board: chess.Board, move: chess.Move) -> int:
     if captured is not None:
         return _value(captured)
     if board.is_en_passant(move):
-        return _PIECE_VALUES[chess.PAWN]
+        return PIECE_VALUES[chess.PAWN]
     return 0
 
 
@@ -232,12 +224,12 @@ def find_sacrifice(
             candidates.append((square, piece, False))
 
     candidates.sort(
-        key=lambda item: (_PIECE_VALUES[item[1].piece_type], item[2]),
+        key=lambda item: (PIECE_VALUES[item[1].piece_type], item[2]),
         reverse=True,
     )
 
     for square, piece, moved in candidates:
-        if captured_value >= _PIECE_VALUES[piece.piece_type]:
+        if captured_value >= PIECE_VALUES[piece.piece_type]:
             continue
         attackers = board_after.attackers(opponent, square)
         defenders = board_after.attackers(mover, square)
@@ -246,7 +238,7 @@ def find_sacrifice(
         lower_value_attackers = [
             attacker_square
             for attacker_square in attackers
-            if _value(board_after.piece_at(attacker_square)) < _PIECE_VALUES[piece.piece_type]
+            if _value(board_after.piece_at(attacker_square)) < PIECE_VALUES[piece.piece_type]
         ]
         undefended = len(defenders) == 0
         negative_exchange = bool(
@@ -272,7 +264,7 @@ def find_sacrifice(
             "is_sacrifice": True,
             "piece": _PIECE_NAMES[piece.piece_type],
             "piece_type": piece.piece_type,
-            "piece_value": _PIECE_VALUES[piece.piece_type],
+            "piece_value": PIECE_VALUES[piece.piece_type],
             "square": chess.square_name(square),
             "attacker_square": chess.square_name(attacker_square),
             "attacker_value": _value(board_after.piece_at(attacker_square)),

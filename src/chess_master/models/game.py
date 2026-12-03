@@ -5,7 +5,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["MoveRecord", "PlayerInfo"]
+import chess
+
+__all__ = ["PIECE_VALUES", "MoveRecord", "PlayerInfo"]
+
+PIECE_VALUES: dict[int, int] = {
+    chess.PAWN: 1,
+    chess.KNIGHT: 3,
+    chess.BISHOP: 3,
+    chess.ROOK: 5,
+    chess.QUEEN: 9,
+    chess.KING: 0,
+}
 
 
 @dataclass(frozen=True, slots=True)

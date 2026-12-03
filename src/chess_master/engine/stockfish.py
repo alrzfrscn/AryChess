@@ -1432,7 +1432,7 @@ class StockfishManager:
             board.push(move)
         return board
 
-    def _configure_analysis(self, engine: Any, multipv: int = 1) -> None:
+    def _configure_analysis(self, engine: Any) -> None:
         options: dict[str, Any] = {
             "Threads": WORKER_THREADS,
             "Hash": WORKER_HASH_MB,
@@ -1511,7 +1511,7 @@ class StockfishManager:
             self._emit_analysis(job.owner, job.token, payload)
             return
 
-        self._configure_analysis(engine, job.multipv)
+        self._configure_analysis(engine)
         infos = self._search(engine, job, board)
         if infos is None:
             return
@@ -1592,7 +1592,7 @@ class StockfishManager:
                 )
             if not self._job_is_current(job):
                 return None
-            self._configure_analysis(engine, multipv)
+            self._configure_analysis(engine)
             infos = self._search_position(
                 engine,
                 board,
