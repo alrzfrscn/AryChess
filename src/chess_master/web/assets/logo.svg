@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="cm-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#132128"/>
+      <stop offset="100%" stop-color="#091015"/>
+    </linearGradient>
+    <radialGradient id="cm-glow" cx="50%" cy="28%" r="58%">
+      <stop offset="0%" stop-color="#5fd7a4" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#5fd7a4" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cm-border" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7be8b9"/>
+      <stop offset="55%" stop-color="#3a9d74"/>
+      <stop offset="100%" stop-color="#275c48"/>
+    </linearGradient>
+    <linearGradient id="cm-ivory" x1="22" y1="12" x2="42" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5faf7"/>
+      <stop offset="100%" stop-color="#cddbd3"/>
+    </linearGradient>
+    <linearGradient id="cm-jade" x1="18" y1="46" x2="46" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6fe3b2"/>
+      <stop offset="100%" stop-color="#3fb383"/>
+    </linearGradient>
+  </defs>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14" fill="url(#cm-bg)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14" fill="url(#cm-glow)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="14" stroke="url(#cm-border)" stroke-width="2.2"/>
+  <path d="M21 44 L23.5 34.5 L30.5 28 L23 30.5 L18.5 26.5 L20 21.5 L28 16 L30.5 11.5 L34.2 14.5 L37.8 11 L39.8 17.5 C44 22.5 45 31.5 42 44 Z" fill="url(#cm-ivory)"/>
+  <path d="M37 19.5 C40.8 24 41.6 31.5 39 42.2 L33.8 42.2 C35.8 33.2 35.8 25.5 33.6 20 Z" fill="#0d1b20" opacity="0.22"/>
+  <path d="M25.8 21.6 L29.2 19.8 L27.8 23.2 Z" fill="#0d171c"/>
+  <rect x="19" y="46.2" width="26" height="4.8" rx="2.4" fill="url(#cm-jade)"/>
+</svg>

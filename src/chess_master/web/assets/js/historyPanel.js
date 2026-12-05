@@ -1,19 +1,23 @@
 /** Local archive dashboard: KPI strip, performance trend, filters and actions. */
 
 import { bridgeMode, call, errorMessage, getJson, shareGameUrl } from "./api.js";
+import { getLang, t, translateColor, translateErrorMessage } from "./i18n.js";
 import { app } from "./state.js";
 import { askConfirm, copyText, downloadText, el, svgEl, toast } from "./ui.js";
 
-const MODE_LABEL = {
-  stockfish: "Stockfish",
-  pass_play: "Pass & Play",
-  import: "Imported",
-};
+function modeLabel(mode) {
+  if (mode === "stockfish") return t("newgame.mode_sf");
+  if (mode === "pass_play") return t("nav.pass_play");
+  if (mode === "import") return t("mode.imported");
+  if (mode === "online") return t("mode.friend_room");
+  return cleanLabel(mode) || t("nav.section_play");
+}
 
 function formatDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const locale = getLang() === "fa" ? "fa-IR" : undefined;
+  return date.toLocaleDateString(locale, { month: "short", day: "numeric", year: "numeric" });
 }
 
 function formatBytes(size) {
@@ -34,7 +38,7 @@ function resultText(row) {
   if (result === "1-0") return "1–0";
   if (result === "0-1") return "0–1";
   if (result === "1/2-1/2") return "½–½";
-  return row.source === "pgn" ? "Imported" : "Unfinished";
+  return row.source === "pgn" ? t("mode.imported") : t("history.unfinished");
 }
 
 function resultTone(row) {
@@ -169,7 +173,7 @@ export class HistoryPanel {
       this.render();
     } catch (error) {
       if (!silent) {
-        this.notify({ title: "Could not read the archive", description: errorMessage(error), kind: "error" });
+        this.notify({ title: t("history.read_error"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
       }
     }
   }
@@ -211,8 +215,8 @@ export class HistoryPanel {
     }
     if (this.refs.chip) {
       this.refs.chip.textContent = stats.total
-        ? `${stats.reviewed || 0} reviewed`
-        : "Empty";
+        ? t("history.reviewed_chip", { count: stats.reviewed || 0 })
+        : t("history.empty_chip");
     }
     this.setCount(stats.total);
     this.renderTrend(data.trend || []);
@@ -225,31 +229,60 @@ export class HistoryPanel {
     if (!container) return;
     container.replaceChildren();
     const rows = (points || []).filter(
-      (point) => point.accuracy !== null && point.accuracy !== undefined ||
-        point.estimated_elo !== null && point.estimated_elo !== undefined,
+      (point) =>
+        (point.accuracy !== null && point.accuracy !== undefined) ||
+        (point.estimated_elo !== null && point.estimated_elo !== undefined),
     );
     const hasData = rows.length > 0;
     container.hidden = !hasData;
-    if (this.refs.trendEmpty) this.refs.trendEmpty.hidden = hasData;
+    if (this.refs.trendEmpty) {
+      this.refs.trendEmpty.hidden = false;
+      if (!hasData) {
+        this.refs.trendEmpty.textContent = t("history.trend_empty_copy");
+      } else if (rows.length === 1) {
+        const latest = rows[0];
+        const acc = latest.accuracy != null ? Number(latest.accuracy).toFixed(1) : "—";
+        const elo = latest.estimated_elo != null ? ` · ≈${Math.round(latest.estimated_elo)} Elo` : "";
+        this.refs.trendEmpty.textContent = t("history.trend_note_one", { acc, elo });
+      } else {
+        this.refs.trendEmpty.textContent = t("history.trend_note_many", { count: rows.length });
+      }
+    }
     if (!hasData) return;
 
     const width = 320;
     const height = 96;
-    const padX = 8;
-    const padY = 12;
+    const padX = 34;
+    const padRight = 18;
+    const padY = 14;
+    const plotWidth = width - padX - padRight;
     const x = (index) =>
-      rows.length === 1 ? width / 2 : padX + (index / (rows.length - 1)) * (width - padX * 2);
+      rows.length === 1 ? padX + plotWidth / 2 : padX + (index / (rows.length - 1)) * plotWidth;
 
-    for (const ratio of [0.25, 0.5, 0.75]) {
+    for (const [ratio, labelText] of [
+      [0, "100%"],
+      [0.5, "50%"],
+      [1, "0%"],
+    ]) {
+      const yPos = padY + ratio * (height - padY * 2);
       container.append(
         svgEl("line", {
           x1: padX,
-          x2: width - padX,
-          y1: padY + ratio * (height - padY * 2),
-          y2: padY + ratio * (height - padY * 2),
+          x2: width - padRight,
+          y1: yPos,
+          y2: yPos,
           class: "history-trend-grid",
         }),
       );
+      const axisLabel = svgEl("text", {
+        x: 4,
+        y: yPos + 3,
+        fill: "#8d99a5",
+        "font-size": "8.5",
+        "font-family": "var(--font-mono)",
+      });
+      axisLabel.textContent = labelText;
+      container.append(axisLabel);
     }
 
     const eloValues = rows
@@ -265,36 +298,67 @@ export class HistoryPanel {
         ? height / 2
         : height - padY - ((value - eloMin) / eloSpan) * (height - padY * 2);
 
-    const drawSeries = (valueAt, yAt, lineClass, dotClass) => {
-      const points = [];
+    const drawSeries = (valueAt, yAt, lineClass, dotClass, colorHex, formatVal) => {
+      const pts = [];
+      const drawn = [];
       rows.forEach((point, index) => {
         const value = valueAt(point);
         if (!Number.isFinite(value)) return;
         const px = x(index);
         const py = yAt(value);
-        points.push(`${px.toFixed(1)},${py.toFixed(1)}`);
-        const dot = svgEl("circle", { cx: px, cy: py, r: 2.8, class: `history-trend-dot ${dotClass}` });
+        pts.push(`${px.toFixed(1)},${py.toFixed(1)}`);
+        drawn.push({ px, py, value });
+        const dot = svgEl("circle", { cx: px, cy: py, r: rows.length <= 2 ? 3.5 : 2.8, class: `history-trend-dot ${dotClass}` });
         const title = svgEl("title");
-        title.textContent = `${formatDate(point.date)} · ${point.white_name || "White"} vs ${point.black_name || "Black"} · ${Math.round(value)}`;
+        title.textContent = `${formatDate(point.date)} · ${point.white_name || t("color.white")} vs ${point.black_name || t("color.black")} · ${Math.round(value)}`;
         dot.append(title);
         container.append(dot);
       });
-      if (points.length > 1) {
-        container.append(svgEl("polyline", { points: points.join(" "), class: lineClass }));
+      if (pts.length > 1) {
+        container.append(svgEl("polyline", { points: pts.join(" "), class: lineClass }));
+      }
+      if (drawn.length && drawn.length <= 2) {
+        for (const item of drawn) {
+          const label = svgEl("text", {
+            x: item.px + 6,
+            y: Math.max(10, Math.min(height - 4, item.py - 4)),
+            fill: colorHex,
+            "font-size": "9",
+            "font-family": "var(--font-mono)",
+          });
+          label.textContent = formatVal(item.value);
+          container.append(label);
+        }
+      } else if (drawn.length > 2) {
+        const last = drawn[drawn.length - 1];
+        const label = svgEl("text", {
+          x: Math.min(width - 4, last.px + 4),
+          y: Math.max(10, Math.min(height - 4, last.py - 5)),
+          "text-anchor": "end",
+          fill: colorHex,
+          "font-size": "8.5",
+          "font-family": "var(--font-mono)",
+        });
+        label.textContent = formatVal(last.value);
+        container.append(label);
       }
     };
 
     drawSeries(
-      (point) => Number(point.accuracy),
+      (point) => (point.accuracy != null ? Number(point.accuracy) : NaN),
       accuracyY,
       "history-trend-line-accuracy",
       "history-trend-dot-accuracy",
+      "#8af0c4",
+      (v) => `${v.toFixed(1)}%`,
     );
     drawSeries(
-      (point) => Number(point.estimated_elo),
+      (point) => (point.estimated_elo != null ? Number(point.estimated_elo) : NaN),
       eloY,
       "history-trend-line-elo",
       "history-trend-dot-elo",
+      "#f0d49d",
+      (v) => `~${Math.round(v)}`,
     );
   }
 
@@ -307,12 +371,10 @@ export class HistoryPanel {
     if (empty) {
       const archived = Boolean(this.data?.stats?.total);
       if (this.refs.emptyTitle) {
-        this.refs.emptyTitle.textContent = archived ? "No games match" : "The archive is empty";
+        this.refs.emptyTitle.textContent = archived ? t("history.no_match_title") : t("history.empty_title");
       }
       if (this.refs.emptyCopy) {
-        this.refs.emptyCopy.textContent = archived
-          ? "Try another search, or switch the mode filter back to All."
-          : "Finish a game, import a PGN, or save the current line to see it here.";
+        this.refs.emptyCopy.textContent = archived ? t("history.no_match_copy") : t("history.empty_copy");
       }
       return;
     }
@@ -331,11 +393,11 @@ export class HistoryPanel {
       "span",
       "history-mode-badge",
       row.mode === "stockfish" && row.bot_elo
-        ? `${MODE_LABEL.stockfish} ${row.bot_elo}`
-        : MODE_LABEL[row.mode] || cleanLabel(row.mode) || "Game",
+        ? `${modeLabel("stockfish")} ${row.bot_elo}`
+        : modeLabel(row.mode),
     );
-    const time = el("span", "history-tc-pill", row.time_control || "Unlimited");
-    const date = el("span", "history-row-date", formatDate(row.updated_at || row.created_at));
+    const time = el("span", "history-tc-pill", row.time_control || t("newgame.time_unlimited"));
+    const date = el("span", "history-row-date", formatDate(row.updated_at || row.created_at) || t("history.no_date"));
     const result = el(
       "span",
       `history-result-badge ${resultTone(row)}`.trim(),
@@ -343,11 +405,13 @@ export class HistoryPanel {
     );
     top.append(mode, time, date, result);
 
+    const wName = row.white_name === "White" || !row.white_name ? t("color.white") : row.white_name;
+    const bName = row.black_name === "Black" || !row.black_name ? t("color.black") : row.black_name;
     const title = el("p", "history-row-title");
     title.append(
-      el("span", null, row.white_name || "White"),
+      el("span", null, wName),
       el("span", "vs", "vs"),
-      el("span", null, row.black_name || "Black"),
+      el("span", null, bName),
     );
 
     const meta = el("p", "history-row-meta");
@@ -356,13 +420,20 @@ export class HistoryPanel {
         el(
           "span",
           null,
-          [row.opening_eco, row.opening_name || "Opening"].filter(Boolean).join(" · "),
+          [row.opening_eco, row.opening_name || t("moves.opening_label")].filter(Boolean).join(" · "),
         ),
       );
     } else {
-      meta.append(el("span", null, "Opening not recognised"));
+      meta.append(el("span", null, t("history.opening_unknown")));
     }
-    meta.append(el("span", null, `${row.total_plies || 0} plies`));
+    const plyCount = row.total_plies || 0;
+    meta.append(
+      el(
+        "span",
+        null,
+        plyCount === 1 ? t("status.plies_count_one") : t("status.plies_count_other", { count: plyCount }),
+      ),
+    );
     if (row.termination_reason) {
       meta.append(el("span", "history-reason", cleanLabel(row.termination_reason)));
     }
@@ -372,7 +443,7 @@ export class HistoryPanel {
     const pills = el("div", "history-review-pills");
     const white = reviewPill(
       {
-        label: "W",
+        label: t("color.white"),
         accuracy: row.white_accuracy ?? null,
         elo: row.white_estimated_elo ?? null,
       },
@@ -380,7 +451,7 @@ export class HistoryPanel {
     );
     const black = reviewPill(
       {
-        label: "B",
+        label: t("color.black"),
         accuracy: row.black_accuracy ?? null,
         elo: row.black_estimated_elo ?? null,
       },
@@ -389,21 +460,21 @@ export class HistoryPanel {
     if (white) pills.append(white);
     if (black) pills.append(black);
     if (Number(row.brilliant_count) > 0) {
-      pills.append(el("span", "history-review-pill is-brilliant", `★ ${row.brilliant_count} brilliant`));
+      pills.append(el("span", "history-review-pill is-brilliant", t("history.brilliant_count", { count: row.brilliant_count })));
     }
     if (row.review_signature && !white && !black) {
-      pills.append(el("span", "history-review-pill", "Reviewed"));
+      pills.append(el("span", "history-review-pill", t("history.badge_reviewed")));
     }
     if (pills.children.length) article.append(pills);
 
     const actions = el("div", "history-row-actions");
     for (const [action, label, variant] of [
-      ["open", "Open", "btn-quiet"],
-      ["review", "Review", "btn-quiet"],
-      ["pgn", "Export PGN", "btn-quiet"],
-      ["fen", "Copy FEN", "btn-quiet"],
-      ...(bridgeMode() === "native" ? [] : [["share", "Copy link", "btn-quiet"]]),
-      ["delete", "Delete", "btn-danger"],
+      ["open", t("history.open_btn"), "btn-quiet"],
+      ["review", t("history.review_btn"), "btn-quiet"],
+      ["pgn", t("history.export_pgn"), "btn-quiet"],
+      ["fen", t("history.copy_fen_btn"), "btn-quiet"],
+      ...(bridgeMode() === "native" ? [] : [["share", t("history.copy_link_btn"), "btn-quiet"]]),
+      ["delete", t("history.delete_one"), "btn-danger"],
     ]) {
       const button = el("button", `btn ${variant} btn-compact`, label);
       button.type = "button";
@@ -419,7 +490,7 @@ export class HistoryPanel {
     const info = dbInfo || this.data?.db_info || {};
     const hidePath = this.isPublicWeb() || !info.path;
     if (this.refs.dbLabel) {
-      this.refs.dbLabel.textContent = hidePath ? "Saved archive" : "Local database";
+      this.refs.dbLabel.textContent = hidePath ? t("history.saved_archive") : t("history.local_db");
     }
     if (this.refs.dbPath) {
       this.refs.dbPath.hidden = hidePath;
@@ -440,8 +511,8 @@ export class HistoryPanel {
     if (action === "fen") {
       const copied = await copyText(row.final_fen || "");
       this.notify({
-        title: copied ? "FEN copied" : "Copy unavailable",
-        description: copied ? row.final_fen : "The archived position could not be copied.",
+        title: copied ? t("import.fen_copied") : t("import.copy_unavailable"),
+        description: copied ? row.final_fen : t("import.manual_copy"),
         kind: copied ? "success" : "warning",
       });
       return;
@@ -450,8 +521,8 @@ export class HistoryPanel {
       const url = shareGameUrl(row.game_id);
       const copied = await copyText(url);
       this.notify({
-        title: copied ? "Share link copied" : "Copy unavailable",
-        description: copied ? url : "Select the address bar and add the game id manually.",
+        title: copied ? t("review.share_title") : t("import.copy_unavailable"),
+        description: copied ? url : t("import.manual_copy"),
         kind: copied ? "success" : "warning",
       });
       return;
@@ -466,17 +537,17 @@ export class HistoryPanel {
       const state = await call("load_archived_game", row.game_id);
       this.onOpen(state, { review: action === "review" });
       this.notify({
-        title: action === "review" ? "Archived game loaded" : "Game opened",
+        title: action === "review" ? t("history.archived_loaded") : t("history.game_opened"),
         description: action === "review"
           ? state.restored_review
-            ? "The stored Game Review is ready."
-            : "Starting a fresh Game Review."
-          : `${row.white_name || "White"} vs ${row.black_name || "Black"}.`,
+            ? t("history.stored_review_ready")
+            : t("history.starting_fresh_review")
+          : `${row.white_name || t("color.white")} vs ${row.black_name || t("color.black")}.`,
         kind: "success",
       });
       this.refreshCount();
     } catch (error) {
-      this.notify({ title: "Could not open the archive", description: errorMessage(error), kind: "error" });
+      this.notify({ title: t("history.open_error"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
     } finally {
       this.busy = false;
     }
@@ -484,32 +555,35 @@ export class HistoryPanel {
 
   exportGame(row) {
     if (!row.pgn) {
-      this.notify({ title: "No PGN stored", description: "This archive row has no exported line.", kind: "warning" });
+      this.notify({ title: t("history.no_pgn"), description: t("history.no_pgn_copy"), kind: "warning" });
       return;
     }
     downloadText(pgnName(row), row.pgn);
-    this.notify({ title: "Game exported", description: pgnName(row), kind: "success" });
+    this.notify({ title: t("history.exported_one"), description: pgnName(row), kind: "success" });
   }
 
   async remove(row) {
     const confirmed = await askConfirm(this.refs.confirm, {
-      eyebrow: "Archive",
-      title: "Delete this archived game?",
-      copy: `${row.white_name || "White"} vs ${row.black_name || "Black"} and its saved review will be permanently removed from the local database.`,
-      acceptLabel: "Delete game",
+      eyebrow: t("history.eyebrow"),
+      title: t("history.delete_accept"),
+      copy: t("history.delete_confirm_copy", {
+        white: row.white_name || t("color.white"),
+        black: row.black_name || t("color.black"),
+      }),
+      acceptLabel: t("history.delete_accept"),
     });
     if (!confirmed) return;
     this.busy = true;
     try {
       const result = await call("delete_archived_game", row.game_id);
       this.notify({
-        title: result.deleted ? "Game deleted" : "Already gone",
-        description: result.deleted ? "The archive was updated." : "That game was not in the archive.",
+        title: result.deleted ? t("history.deleted_title") : t("history.already_gone"),
+        description: result.deleted ? t("history.archive_updated") : t("history.not_found_copy"),
         kind: result.deleted ? "success" : "info",
       });
       await this.refresh({ silent: true });
     } catch (error) {
-      this.notify({ title: "Could not delete the game", description: errorMessage(error), kind: "error" });
+      this.notify({ title: t("history.delete_error"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
     } finally {
       this.busy = false;
     }
@@ -521,8 +595,8 @@ export class HistoryPanel {
     if (!path) return;
     const copied = await copyText(path);
     this.notify({
-      title: copied ? "Database path copied" : "Copy unavailable",
-      description: copied ? path : "Select the path above and copy it manually.",
+      title: copied ? t("history.path_copied") : t("import.copy_unavailable"),
+      description: copied ? path : t("import.manual_copy"),
       kind: copied ? "success" : "warning",
     });
   }
@@ -533,17 +607,17 @@ export class HistoryPanel {
     try {
       const result = await call("export_archive_pgn");
       if (!result.pgn || !result.count) {
-        this.notify({ title: "Nothing to export", description: "The archive has no saved PGNs yet.", kind: "info" });
+        this.notify({ title: t("history.nothing_export"), description: t("history.nothing_export_copy"), kind: "info" });
         return;
       }
       downloadText(result.filename, result.pgn);
       this.notify({
-        title: "Archive exported",
-        description: `${result.count} ${result.count === 1 ? "game" : "games"} · ${result.filename}`,
+        title: t("history.exported_title"),
+        description: t("history.exported_copy", { filename: `${result.count} · ${result.filename}` }),
         kind: "success",
       });
     } catch (error) {
-      this.notify({ title: "Could not export the archive", description: errorMessage(error), kind: "error" });
+      this.notify({ title: t("history.export_error"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
     } finally {
       this.busy = false;
     }
@@ -553,27 +627,27 @@ export class HistoryPanel {
     if (this.busy) return;
     const total = Number(this.data?.stats?.total) || 0;
     if (!total) {
-      this.notify({ title: "Archive already empty", description: "There is nothing to reset.", kind: "info" });
+      this.notify({ title: t("history.already_empty"), description: t("history.already_empty_copy"), kind: "info" });
       return;
     }
     const confirmed = await askConfirm(this.refs.confirm, {
-      eyebrow: "Reset archive",
-      title: "Delete every saved game?",
-      copy: `${total} ${total === 1 ? "game" : "games"} and every saved review report will be permanently deleted from SQLite. The live table is not affected.`,
-      acceptLabel: "Reset archive",
+      eyebrow: t("history.reset_archive"),
+      title: t("history.reset_confirm_title"),
+      copy: t("history.confirm_reset_copy", { count: total }),
+      acceptLabel: t("history.reset_archive"),
     });
     if (!confirmed) return;
     this.busy = true;
     try {
-      const result = await call("clear_game_archive");
+      await call("clear_game_archive");
       this.notify({
-        title: "Archive reset",
-        description: `${result.deleted || 0} ${result.deleted === 1 ? "game" : "games"} removed.`,
+        title: t("history.reset_title"),
+        description: t("history.reset_copy"),
         kind: "success",
       });
       await this.refresh({ silent: true });
     } catch (error) {
-      this.notify({ title: "Could not reset the archive", description: errorMessage(error), kind: "error" });
+      this.notify({ title: t("history.reset_error"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
     } finally {
       this.busy = false;
     }

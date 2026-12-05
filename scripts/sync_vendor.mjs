@@ -12,10 +12,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const web = path.join(root, "src", "chess_master", "web");
 const vendor = path.join(web, "assets", "vendor");
 const pieces = path.join(web, "assets", "pieces");
+const fonts = path.join(web, "assets", "fonts");
 
 const chessground = path.join(root, "node_modules", "chessground");
 const chessjs = path.join(root, "node_modules", "chess.js");
 const stockfish = path.join(root, "node_modules", "stockfish", "bin");
+const vazirmatn = path.join(root, "node_modules", "vazirmatn");
 
 async function exists(file) {
   try {
@@ -34,6 +36,7 @@ async function copy(from, to) {
 
 await mkdir(vendor, { recursive: true });
 await mkdir(pieces, { recursive: true });
+await mkdir(fonts, { recursive: true });
 
 console.log("Copying Chessground");
 await copy(path.join(chessground, "dist", "chessground.min.js"), path.join(vendor, "chessground", "chessground.min.js"));
@@ -85,5 +88,22 @@ while ((match = pattern.exec(cburnett)) !== null) {
   count += 1;
 }
 console.log(`  ${count} piece SVGs`);
+
+console.log("Copying Vazirmatn variable font");
+const vazirWoff2 = path.join(vazirmatn, "fonts", "webfonts", "Vazirmatn[wght].woff2");
+const vazirLicense = path.join(vazirmatn, "OFL.txt");
+if (await exists(vazirWoff2)) {
+  await copy(vazirWoff2, path.join(fonts, "Vazirmatn[wght].woff2"));
+} else {
+  for (const weight of ["Regular", "Medium", "SemiBold", "Bold"]) {
+    const file = path.join(vazirmatn, "fonts", "webfonts", `Vazirmatn-${weight}.woff2`);
+    if (await exists(file)) {
+      await copy(file, path.join(fonts, `Vazirmatn-${weight}.woff2`));
+    }
+  }
+}
+if (await exists(vazirLicense)) {
+  await copy(vazirLicense, path.join(fonts, "OFL-Vazirmatn.txt"));
+}
 
 console.log("Vendor sync complete.");

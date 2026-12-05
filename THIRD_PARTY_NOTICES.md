@@ -67,6 +67,13 @@ files; paths are listed below. Versions reflect the current lockfiles.
 - File: `src/chess_master/web/assets/fonts/FiraCode-Regular.woff2`
 - Full license: `src/chess_master/web/assets/fonts/OFL-FiraCode.txt`
 
+### Vazirmatn
+
+- Copyright 2015 The Vazirmatn Project Authors (<https://github.com/rastikerdar/vazirmatn>).
+- License: SIL Open Font License 1.1.
+- File: `src/chess_master/web/assets/fonts/Vazirmatn[wght].woff2`
+- Full license: `src/chess_master/web/assets/fonts/OFL-Vazirmatn.txt`
+
 ## Python runtime dependencies
 
 ### python-chess 1.999 (project requirement: >=1.11)

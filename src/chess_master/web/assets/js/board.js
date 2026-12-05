@@ -91,12 +91,15 @@ export class BoardController {
     this.sandbox = sandbox || null;
     const previewFen = this.preview?.fen || null;
     const sandboxFen = this.sandbox?.fen || null;
+    const branchable = Boolean(
+      game && !game.room && game.branch_available && game.status?.state !== "timeout",
+    );
     const playable = sandboxFen
       ? Boolean(this.sandbox.playable)
       : Boolean(
           game &&
             !this.preview &&
-            game.status.state === "in_progress" &&
+            (game.status.state === "in_progress" || branchable) &&
             canPlay &&
             !this.pendingPromotion,
         );
@@ -156,7 +159,15 @@ export class BoardController {
     }
 
     this.lock();
-    this.onMove(`${from}${to}`);
+    const result = this.onMove(`${from}${to}`);
+    if (result === false && this.game) {
+      this.render(this.game, {
+        orientation: this.orientation,
+        canPlay: this.canPlay,
+        preview: this.preview,
+        sandbox: this.sandbox,
+      });
+    }
   }
 
   /** Freeze input while a request is in flight or a dialog is open. */

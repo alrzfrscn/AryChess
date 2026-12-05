@@ -5,6 +5,15 @@ import { BoardController } from "./board.js";
 import { EditorPanel } from "./editorPanel.js";
 import { OpeningExplorer } from "./explorer.js";
 import { HistoryPanel } from "./historyPanel.js";
+import {
+  applyTranslations,
+  getLang,
+  setLang,
+  t,
+  translateColor,
+  translateErrorMessage,
+  translateTerminationReason,
+} from "./i18n.js";
 import { ImportPanel } from "./importPanel.js";
 import { renderMoves } from "./moves.js";
 import { anchorClock, remainingClock, renderClocks, renderPlayers } from "./players.js";
@@ -14,6 +23,7 @@ import { WasmEngineClient, MATE_CP } from "./wasmEngine.js";
 import {
   app,
   canHumanMove,
+  executeNavigate,
   modeTitle,
   resultLabel,
   resultTone,
@@ -33,8 +43,7 @@ const refs = {
   topPlayer: $("player-top"),
   bottomPlayer: $("player-bottom"),
   newGameDialog: $("new-game-dialog"),
-  engineDialog: $("engine-dialog"),
-  licensesDialog: $("licenses-dialog"),
+  settingsDialog: $("settings-dialog"),
   confirmDialog: $("confirm-dialog"),
   bootError: $("boot-error"),
   bootErrorMessage: $("boot-error-message"),
@@ -51,7 +60,7 @@ const refs = {
   bridgeLabel: $("bridge-label"),
   bridgeState: $("bridge-state"),
   appVersion: $("app-version"),
-  stageImport: $("btn-stage-import"),
+  settingsButton: $("btn-settings"),
   newGameButton: $("btn-new-game"),
   evalRail: $("eval-rail"),
   evalFill: $("eval-fill"),
@@ -184,23 +193,24 @@ function applyPublicWebChrome() {
     nativeOption.hidden = true;
     nativeOption.disabled = true;
   }
+  const modeField = $("engine-mode-field");
+  if (modeField) modeField.hidden = true;
   const modeSelect = $("engine-mode-select");
   if (modeSelect) modeSelect.value = "client_wasm";
   const pathField = $("engine-path-field");
   if (pathField) pathField.hidden = true;
   const desktopNote = $("engine-note-desktop");
   if (desktopNote) desktopNote.hidden = true;
+  const nativeActions = $("engine-native-actions");
+  if (nativeActions) nativeActions.hidden = true;
   const autoBtn = $("btn-engine-auto");
   if (autoBtn) autoBtn.hidden = true;
-  const engineTitle = $("engine-title");
-  if (engineTitle) engineTitle.textContent = "Browser engine";
   const browserNote = $("engine-note-browser");
   if (browserNote) {
-    browserNote.textContent =
-      "Stockfish Lite runs locally in this browser tab. The server performs no engine searches.";
+    browserNote.textContent = t("settings.engine_copy");
   }
   const dbLabel = $("history-db-label");
-  if (dbLabel) dbLabel.textContent = "Saved archive";
+  if (dbLabel) dbLabel.textContent = t("history.saved_archive");
   const dbPath = $("history-db-path");
   if (dbPath) {
     dbPath.hidden = true;
@@ -210,9 +220,45 @@ function applyPublicWebChrome() {
   if (copyPath) copyPath.hidden = true;
   const newEngineWarningText = document.querySelector("#new-engine-warning span");
   if (newEngineWarningText) {
-    newEngineWarningText.textContent =
-      "The browser engine is unavailable right now. Reload the page to retry.";
+    newEngineWarningText.textContent = t("settings.engine_offline_web");
   }
+}
+
+function syncSettingsVisuals() {
+  const soundToggle = $("settings-sound-toggle");
+  if (soundToggle) soundToggle.setAttribute("aria-pressed", String(!sound.muted));
+  const evalToggle = $("settings-eval-toggle");
+  if (evalToggle) evalToggle.setAttribute("aria-pressed", String(app.evalVisible));
+  const arrowToggle = $("settings-arrows-toggle");
+  if (arrowToggle) arrowToggle.setAttribute("aria-pressed", String(app.arrowsEnabled));
+  const activeLang = getLang();
+  for (const button of document.querySelectorAll("[data-set-lang]")) {
+    const selected = button.dataset.setLang === activeLang;
+    button.classList.toggle("is-active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  }
+  const aboutVersion = $("settings-about-version");
+  if (aboutVersion) {
+    const ver = (app.apiInfo && app.apiInfo.version) || "1.0.0";
+    aboutVersion.textContent = t("settings.about_version", { version: ver });
+  }
+}
+
+function applyLanguage(lang) {
+  setLang(lang, { persist: true, apply: true });
+  applyTranslations(document);
+  applyPublicWebChrome();
+  renderEngineStatusCard();
+  syncSoundButton();
+  syncSettingsVisuals();
+  syncNewGameForm();
+  panel?.refreshLocale?.();
+  editorPanel?.refreshLocale?.();
+  reviewPanel?.refreshLocale?.();
+  historyPanel?.render?.();
+  explorer?.render?.();
+  if (app.game) renderAll();
+  requestAnimationFrame(() => tabs?.positionInk?.());
 }
 
 function setEngineMode(mode) {
@@ -233,7 +279,9 @@ function setEngineMode(mode) {
     app.engine = client.statusPayload();
     client.start().catch((error) => console.warn("Browser engine unavailable", error));
     app.evaluation =
-      app.game && !app.game.branch_available && app.game.status?.state !== "in_progress"
+      app.game &&
+      (app.game.is_viewing_live ?? app.game.ply === app.game.total_plies) &&
+      app.game.status?.state !== "in_progress"
         ? terminalClientEval(app.game)
         : null;
     app.clientEvalKey = "";
@@ -302,7 +350,7 @@ function renderAll() {
   document.body.classList.toggle("eval-hidden", !app.evalVisible);
 
   const pageEvent = String(game.event || modeTitle(game)).replace(/^Chess Master\s*[—–-]\s*/i, "");
-  document.title = `Chess Master — ${pageEvent}`;
+  document.title = t("app.title_pattern", { event: pageEvent });
   const resetButton = document.querySelector('[data-action="reset"]');
   if (resetButton) resetButton.disabled = game.total_plies === 0 || Boolean(game.room);
 
@@ -375,7 +423,7 @@ function renderEval(game) {
       refs.evalValue.dataset.tone = "neutral";
     }
     if (refs.evalPhase) refs.evalPhase.textContent = "OFF";
-    rail.title = engine && engine.note ? engine.note : "Live Stockfish evaluation is unavailable.";
+    rail.title = engine && engine.note ? engine.note : t("eval.unavailable");
     return;
   }
 
@@ -516,7 +564,7 @@ async function runClientAnalysis() {
   ) {
     return;
   }
-  if (!game.branch_available && game.status?.state !== "in_progress") {
+  if ((game.is_viewing_live ?? game.ply === game.total_plies) && game.status?.state !== "in_progress") {
     const terminal = terminalClientEval(game);
     if (terminal) {
       app.evaluation = terminal;
@@ -672,7 +720,7 @@ function applyState(state, { autoOrient = false } = {}) {
       token.ply === state.ply;
     app.evaluation = fresh
       ? previousEval
-      : !state.branch_available && state.status?.state !== "in_progress"
+      : (state.is_viewing_live ?? state.ply === state.total_plies) && state.status?.state !== "in_progress"
         ? terminalClientEval(state)
         : null;
     const client = wasmEngine ? wasmEngine.statusPayload() : null;
@@ -722,15 +770,13 @@ function renderReviewCta(game) {
 
   const complete = Boolean(reviewPanel?.report);
   if (refs.reviewCtaTitle) {
-    refs.reviewCtaTitle.textContent = finished ? "Game complete" : "Game imported";
+    refs.reviewCtaTitle.textContent = finished ? t("cta.complete_title") : t("cta.imported_title");
   }
   if (refs.reviewCtaCopy) {
-    refs.reviewCtaCopy.textContent = complete
-      ? "Your Game Review is ready to reopen."
-      : "Grade every move, find the turning point and replay the engine line.";
+    refs.reviewCtaCopy.textContent = complete ? t("cta.ready_copy") : t("cta.default_copy");
   }
   if (refs.reviewCtaLabel) {
-    refs.reviewCtaLabel.textContent = complete ? "Open Game Review" : "Analyze in Game Review";
+    refs.reviewCtaLabel.textContent = complete ? t("cta.open_btn") : t("cta.analyze_btn");
   }
 }
 
@@ -753,15 +799,17 @@ function renderRoom(game) {
   }
   if (refs.roomCode) refs.roomCode.textContent = room.room_id;
   if (refs.roomSeat) {
-    refs.roomSeat.textContent = seat ? `You play ${titleCase(seat)}` : "Spectator";
+    refs.roomSeat.textContent = seat
+      ? t("room.seat_you", { color: translateColor(seat) })
+      : t("room.seat_spectator");
   }
   if (refs.roomStatus) {
     refs.roomStatus.textContent =
       room.status === "waiting"
-        ? "Waiting for a friend to join…"
+        ? t("room.status_waiting")
         : room.status === "finished"
-          ? "Game over — rematch or review"
-          : "Live room · fair play on";
+          ? t("room.status_finished")
+          : t("room.status_active");
   }
   if (refs.roomInvite) refs.roomInvite.value = shareRoomUrl(room.room_id);
 
@@ -772,8 +820,8 @@ function renderRoom(game) {
     const mine = offer === seat;
     if (refs.drawBannerText) {
       refs.drawBannerText.textContent = mine
-        ? "Draw offer sent — waiting for your opponent."
-        : "Your opponent offers a draw.";
+        ? t("room.draw_offer_mine")
+        : t("room.draw_offer_theirs");
     }
     if (refs.acceptDrawButton) refs.acceptDrawButton.hidden = mine;
     if (refs.declineDrawButton) refs.declineDrawButton.hidden = mine;
@@ -825,37 +873,48 @@ function bridgeStatus(status, info = null) {
    -------------------------------------------------------------------------- */
 
 async function playMove(uci) {
-  if (!uci || app.busy) return false;
+  if (!uci || app.busy || app.navigating) return false;
   const previous = app.game;
   const branching = Boolean(previous && previous.branch_available);
   if (reviewPanel?.hasPreview()) reviewPanel.clearPreview();
   app.busy = true;
   board?.clearArrows();
+  let applied = false;
   try {
     const state = await call("make_move", uci);
     app.busy = false;
-    applyState(state);
-    sound.move(state.last_move, state.status);
-    if (branching) {
-      toast({
-        title: "New branch started",
-        description: `The moves after ply ${previous.ply} were replaced by this line.`,
-        kind: "info",
-      });
+    if (state) {
+      applyState(state);
+      applied = true;
+      sound.move(state.last_move, state.status);
+      if (branching) {
+        toast({
+          title: t("toast.branch_title"),
+          description: t("toast.branch_copy", { ply: previous.ply }),
+          kind: "info",
+        });
+      }
+      announceOutcome(previous, state);
     }
-    announceOutcome(previous, state);
     if (!app.pollTimer) startEnginePolling();
     pollSoon(60);
     return true;
   } catch (error) {
     app.busy = false;
-    applyState(previous);
+    if (previous) {
+      applyState(previous);
+      applied = true;
+    }
     toast({
-      title: "Move not played",
+      title: t("toast.move_rejected"),
       description: composeError(error),
       kind: "error",
     });
     return false;
+  } finally {
+    app.busy = false;
+    if (!applied && app.game) renderAll();
+    flushQueuedRoomRefresh();
   }
 }
 
@@ -865,8 +924,8 @@ function announceOutcome(previous, next) {
   if (next.status.state === "timeout") {
     sound.play("timeout");
     toast({
-      title: "Time forfeit",
-      description: `${titleCase(next.status.winner)} wins on time.`,
+      title: t("toast.timeout_title"),
+      description: t("status.won_time", { winner: translateColor(next.status.winner) }),
       kind: "warning",
       duration: 6500,
     });
@@ -875,8 +934,8 @@ function announceOutcome(previous, next) {
   if (next.status.state === "resigned") {
     sound.play("game_over");
     toast({
-      title: "Resignation",
-      description: `${titleCase(next.status.winner)} wins by resignation.`,
+      title: t("toast.resigned_title"),
+      description: t("status.won_resignation", { winner: translateColor(next.status.winner) }),
       kind: "warning",
       duration: 6500,
     });
@@ -885,39 +944,39 @@ function announceOutcome(previous, next) {
   if (next.status.state === "checkmate") {
     sound.play("game_over");
     toast({
-      title: "Checkmate",
-      description: `${titleCase(next.status.winner)} wins the game.`,
+      title: t("toast.checkmate_title"),
+      description: t("toast.win_desc", { winner: translateColor(next.status.winner) }),
       kind: "success",
       duration: 6500,
     });
   } else {
     sound.play("game_over");
-    const reason = (next.status.reason || "draw").replace(/_/g, " ");
-    toast({ title: "Draw", description: `The game ends: ${reason}.`, kind: "info", duration: 6000 });
+    const reason = translateTerminationReason(next.status.reason || "draw");
+    toast({ title: t("toast.draw_title"), description: t("toast.draw_desc", { reason }), kind: "info", duration: 6000 });
   }
 }
 
 async function navigateTo(index) {
-  if (!app.game || app.busy || app.navigating || app.pendingPromotion) return;
-  // The retry sandbox owns the board until it is continued or cancelled.
-  if (reviewPanel?.isRetrying()) return;
-  const total = app.game.total_plies;
-  const target = Math.max(0, Math.min(total, Number(index)));
-  if (!Number.isFinite(target) || target === app.game.ply) return;
-
-  if (reviewPanel?.hasPreview()) reviewPanel.clearPreview();
-  app.navigating = true;
-  board?.clearArrows();
-  try {
-    const state = await call("navigate_ply", target);
-    applyState(state);
-    if (state.last_move) sound.move(state.last_move);
-    pollSoon(60);
-  } catch (error) {
-    toast({ title: "Could not navigate", description: composeError(error), kind: "error" });
-  } finally {
-    app.navigating = false;
-  }
+  await executeNavigate({
+    appState: app,
+    index,
+    isRetrying: () => Boolean(reviewPanel?.isRetrying()),
+    clearPreview: () => {
+      if (reviewPanel?.hasPreview()) reviewPanel.clearPreview();
+    },
+    clearArrows: () => board?.clearArrows(),
+    callNavigate: (target) => call("navigate_ply", target),
+    applyState: (state) => applyState(state),
+    onAfterNavigate: (state) => {
+      if (state.last_move) sound.move(state.last_move);
+      pollSoon(60);
+    },
+    onError: (error) => {
+      toast({ title: t("toast.nav_failed"), description: composeError(error), kind: "error" });
+    },
+    onRender: () => renderAll(),
+    onFlushQueue: () => flushQueuedRoomRefresh(),
+  });
 }
 
 async function navigateBy(delta) {
@@ -1103,37 +1162,42 @@ async function withBusy(loader, { successTitle, successDescription = "", closeDi
   app.busy = true;
   const startButton = $("btn-start-game");
   if (startButton) startButton.disabled = true;
+  let applied = false;
   try {
     const state = await loader();
     app.busy = false;
-    applyState(state, { autoOrient });
+    if (state) {
+      applyState(state, { autoOrient });
+      applied = true;
+    }
     if (closeDialogAfter) closeDialog(closeDialogAfter);
     if (successTitle) toast({ title: successTitle, description: successDescription, kind: "success" });
     return state;
   } catch (error) {
     app.busy = false;
-    toast({ title: "That did not work", description: composeError(error), kind: "error", duration: 6000 });
+    toast({ title: t("toast.action_failed"), description: composeError(error), kind: "error", duration: 6000 });
     return null;
   } finally {
     app.busy = false;
     if (startButton) startButton.disabled = false;
-    if (app.game) renderAll();
+    if (!applied && app.game) renderAll();
+    flushQueuedRoomRefresh();
   }
 }
 
 const ELO_BANDS = [
-  [800, "Beginner"],
-  [1200, "Casual"],
-  [1600, "Club"],
-  [2000, "Advanced"],
-  [2400, "Master"],
-  [2800, "Grandmaster"],
-  [4000, "Maximum"],
+  [800, "newgame.elo_beginner"],
+  [1200, "newgame.elo_casual"],
+  [1600, "newgame.elo_club"],
+  [2000, "newgame.elo_advanced"],
+  [2400, "newgame.elo_master"],
+  [2800, "newgame.elo_grandmaster"],
+  [4000, "newgame.elo_maximum"],
 ];
 
 function eloLabel(elo) {
   const band = ELO_BANDS.find(([limit]) => Number(elo) < limit);
-  return band ? band[1] : "Maximum";
+  return t(band ? band[1] : "newgame.elo_maximum");
 }
 
 /** Clock presets pick the matching bot pace; the pills stay clickable after. */
@@ -1158,14 +1222,14 @@ function openNewGame(mode = null) {
   const blackInput = $("new-black-name");
   const humanInput = $("new-human-name");
   if (whiteInput && blackInput) {
-    const white = game && game.mode === "pass_play" ? game.players.white.name : "White";
-    const black = game && game.mode === "pass_play" ? game.players.black.name : "Black";
+    const white = game && game.mode === "pass_play" ? game.players.white.name : t("player.white_default");
+    const black = game && game.mode === "pass_play" ? game.players.black.name : t("player.black_default");
     whiteInput.value = white;
     blackInput.value = black;
   }
   if (humanInput) {
     const color = game && game.mode === "stockfish" ? game.engine?.player_color : null;
-    humanInput.value = color && game.players[color] ? game.players[color].name : "Player";
+    humanInput.value = color && game.players[color] ? game.players[color].name : t("player.opponent_label");
   }
   app.newColor = game && game.mode === "stockfish" ? game.engine?.player_color || "white" : "white";
   app.newElo = game && game.mode === "stockfish" ? game.engine?.bot_elo || 1400 : 1400;
@@ -1210,7 +1274,8 @@ function syncNewGameForm() {
   }
   const timeReadout = $("new-time-control-label");
   if (timeReadout) {
-    timeReadout.textContent = app.newTimeControl === "unlimited" ? "Unlimited" : app.newTimeControl;
+    timeReadout.textContent =
+      app.newTimeControl === "unlimited" ? t("newgame.time_unlimited") : app.newTimeControl;
   }
 
   for (const button of document.querySelectorAll("#new-color [data-color]")) {
@@ -1242,15 +1307,29 @@ function syncNewGameForm() {
   if (note) {
     note.textContent =
       Number(app.newElo) >= 3000
-        ? "Full-strength Stockfish with no artificial limits."
+        ? t("newgame.elo_full")
         : Number(app.newElo) < 1320
-          ? "Skill Level, a shallow search budget and a weighted top-three move chooser."
-          : "Calibrated with Stockfish's UCI_LimitStrength and UCI_Elo.";
+          ? t("newgame.elo_low")
+          : t("newgame.elo_calibrated");
+  }
+  const modeNote = $("new-game-mode-note");
+  if (modeNote) {
+    modeNote.textContent = online
+      ? t("newgame.note_friend")
+      : stockfish
+        ? t("newgame.note_stockfish")
+        : t("newgame.note_pass");
   }
   const warning = $("new-engine-warning");
   if (warning) warning.hidden = !stockfish || !isEngineOffline(app.engine);
   const start = $("btn-start-game");
-  if (start) start.textContent = online ? "Create room" : stockfish ? "Start engine match" : "Start game";
+  if (start) {
+    start.textContent = online
+      ? t("newgame.create_room")
+      : stockfish
+        ? t("newgame.start_engine")
+        : t("newgame.start");
+  }
 }
 
 async function startNewGame(event) {
@@ -1266,8 +1345,8 @@ async function startNewGame(event) {
     if (!state) return;
     clearUrlParams("game", "room");
     toast({
-      title: "Room ready",
-      description: `Code ${state.room?.room_id || ""}. Share the invite link; your friend joins as Black.`,
+      title: t("room.created_title"),
+      description: t("room.created_desc", { code: state.room?.room_id || "" }),
       kind: "success",
       duration: 8000,
     });
@@ -1301,28 +1380,32 @@ async function startNewGame(event) {
   clearUrlParams("game", "room");
 
   if (mode === "stockfish") {
-    const color = titleCase(state.orientation);
-    const pace = titleCase(state.engine.bot_pace || "blitz");
+    const color = translateColor(state.orientation);
+    const paceKey = `newgame.pace_${String(state.engine.bot_pace || "blitz").toLowerCase()}`;
+    const pace = t(paceKey) === paceKey ? titleCase(state.engine.bot_pace || "blitz") : t(paceKey);
     toast({
-      title: "Engine match ready",
-      description: `You play ${color} against Stockfish ${state.engine.bot_elo} · ${pace} pace.`,
+      title: t("toast.engine_match_title"),
+      description: t("toast.engine_match_copy", { color, elo: state.engine.bot_elo, pace }),
       kind: "success",
     });
     if (isEngineOffline(app.engine)) {
       toast({
-        title: "Stockfish is offline",
+        title: t("toast.stockfish_offline_title"),
         description:
           app.engineMode === "client_wasm"
-            ? "The table is ready, but the browser engine failed to load."
-            : "The table is ready, but the bot cannot move until Engine setup points at a binary.",
+            ? t("toast.stockfish_offline_wasm")
+            : t("toast.stockfish_offline_native"),
         kind: "warning",
         duration: 7000,
       });
     }
   } else {
     toast({
-      title: "New table",
-      description: `${state.players.white.name} vs ${state.players.black.name}. White begins.`,
+      title: t("toast.new_table_title"),
+      description: t("toast.new_table_copy", {
+        white: state.players.white.name,
+        black: state.players.black.name,
+      }),
       kind: "success",
     });
   }
@@ -1336,27 +1419,38 @@ async function startNewGame(event) {
 async function resetGame() {
   if (!app.game || app.busy) return;
   const confirmed = await askConfirm(refs.confirmDialog, {
-    eyebrow: "Reset table",
-    title: "Reset this game?",
-    copy: "Every move in the current line will be discarded and the table returns to its starting position.",
-    acceptLabel: "Reset game",
+    eyebrow: t("confirm.default_title"),
+    title: t("confirm.reset_title"),
+    copy: t("confirm.reset_copy"),
+    acceptLabel: t("common.reset_btn"),
   });
   if (!confirmed) return;
   const reset = await withBusy(() => call("reset_game"), {
-    successTitle: "Table reset",
-    successDescription: "The starting position is back on the board.",
+    successTitle: t("toast.table_reset_title"),
+    successDescription: t("toast.table_reset_copy"),
   });
   if (reset) tabs.setActive("moves");
 }
 
+function extractRoomCode(input) {
+  const raw = String(input || "").trim();
+  const match = raw.match(/[?&]room=([a-z0-9_-]+)/i);
+  if (match) return match[1].toLowerCase();
+  return raw.toLowerCase();
+}
+
 async function joinRoom(code) {
-  const roomCode = String(code || "").trim().toLowerCase();
-  if (!roomCode || app.busy) return null;
+  const roomCode = extractRoomCode(code);
+  if (!roomCode) {
+    toast({ title: t("newgame.join_empty_title"), description: t("newgame.join_empty_copy"), kind: "warning" });
+    return null;
+  }
+  if (app.busy) return null;
   const state = await withBusy(() => call("join_room", roomCode), {
     closeDialogAfter: refs.newGameDialog,
     autoOrient: true,
-    successTitle: "Room joined",
-    successDescription: "The shared table is on the board.",
+    successTitle: t("room.joined_title", { code: roomCode.toUpperCase() }),
+    successDescription: t("room.status_active"),
   });
   if (state) {
     clearUrlParams("game");
@@ -1366,8 +1460,8 @@ async function joinRoom(code) {
     tabs.setActive("moves");
     if (state.room && state.room.spectator) {
       toast({
-        title: "Spectating",
-        description: "Both seats are taken, so the board is read-only.",
+        title: t("toast.spectating_title"),
+        description: t("toast.spectating_copy"),
         kind: "info",
         duration: 6000,
       });
@@ -1383,8 +1477,8 @@ async function rematchRoom() {
   if (!app.game || app.busy) return;
   const state = await withBusy(() => call("rematch_room"), {
     autoOrient: true,
-    successTitle: "Rematch",
-    successDescription: "Colors swapped and the clocks are reset.",
+    successTitle: t("toast.rematch_title"),
+    successDescription: t("toast.rematch_copy"),
   });
   if (state) {
     tabs.setActive("moves");
@@ -1396,10 +1490,10 @@ async function resignGame() {
   if (!app.game || app.busy) return;
   const previous = app.game;
   const confirmed = await askConfirm(refs.confirmDialog, {
-    eyebrow: "Resign",
-    title: "Resign this game?",
-    copy: "Your opponent wins immediately and the game is archived for review.",
-    acceptLabel: "Resign",
+    eyebrow: t("toolbar.resign"),
+    title: t("confirm.resign_title"),
+    copy: t("confirm.resign_copy"),
+    acceptLabel: t("common.resign_btn"),
   });
   if (!confirmed) return;
   const state = await withBusy(() => call("resign_game"), {});
@@ -1415,9 +1509,9 @@ async function drawAction(action) {
   const state = await withBusy(() => call("offer_or_accept_draw", action), {});
   if (!state) return;
   if (action === "offer") {
-    toast({ title: "Draw offered", description: "Waiting for your opponent to answer.", kind: "info" });
+    toast({ title: t("toast.draw_offered_title"), description: t("toast.draw_offered_copy"), kind: "info" });
   } else if (action === "decline") {
-    toast({ title: "Draw declined", description: "The game continues.", kind: "info" });
+    toast({ title: t("toast.draw_declined_title"), description: t("toast.draw_declined_copy"), kind: "info" });
   } else {
     announceOutcome(previous, state);
   }
@@ -1425,7 +1519,8 @@ async function drawAction(action) {
 
 function composeError(error) {
   const details = detailLines(error);
-  return details ? `${errorMessage(error)} ${details}` : errorMessage(error);
+  const base = translateErrorMessage(errorMessage(error));
+  return details ? `${base} ${details}` : base;
 }
 
 /* --------------------------------------------------------------------------
@@ -1465,6 +1560,7 @@ async function toggleEval() {
   document.body.classList.toggle("eval-hidden", !app.evalVisible);
   const button = document.querySelector('[data-action="eval"]');
   if (button) button.setAttribute("aria-pressed", String(app.evalVisible));
+  syncSettingsVisuals();
   renderEval(app.game);
   syncArrows();
   await pushAnalysisOptions();
@@ -1474,12 +1570,14 @@ async function toggleEval() {
 
 function syncSoundButton() {
   const button = document.querySelector('[data-action="sound"]');
-  if (!button) return;
-  button.setAttribute("aria-pressed", String(!sound.muted));
-  const use = button.querySelector("use");
-  if (use) use.setAttribute("href", sound.muted ? "#i-volume-off" : "#i-volume");
-  const label = button.querySelector("span");
-  if (label) label.textContent = sound.muted ? "Muted" : "Sound";
+  if (button) {
+    button.setAttribute("aria-pressed", String(!sound.muted));
+    const use = button.querySelector("use");
+    if (use) use.setAttribute("href", sound.muted ? "#i-volume-off" : "#i-volume");
+    const label = button.querySelector("span");
+    if (label) label.textContent = sound.muted ? t("toolbar.muted") : t("toolbar.sound");
+  }
+  syncSettingsVisuals();
 }
 
 function toggleSound() {
@@ -1492,11 +1590,12 @@ async function toggleArrows() {
   app.arrowsEnabled = !app.arrowsEnabled;
   const button = document.querySelector('[data-action="arrows"]');
   if (button) button.setAttribute("aria-pressed", String(app.arrowsEnabled));
+  syncSettingsVisuals();
   syncArrows();
   if (app.arrowsEnabled && isEngineOffline(app.engine)) {
     toast({
-      title: "Stockfish is offline",
-      description: "Set the engine path to enable the best-move arrow.",
+      title: t("toast.stockfish_offline_title"),
+      description: t("toast.arrows_offline_copy"),
       kind: "warning",
     });
   }
@@ -1617,6 +1716,12 @@ function stopEnginePolling() {
 }
 
 let roomRefreshQueued = false;
+
+function flushQueuedRoomRefresh() {
+  if (!roomRefreshQueued) return;
+  roomRefreshQueued = false;
+  window.setTimeout(() => refreshRoomState(), 40);
+}
 
 async function refreshRoomState() {
   if (!app.game || app.pendingPromotion) return;
@@ -1745,43 +1850,48 @@ function renderEngineStatusCard() {
   if (refs.engineStatusTitle) {
     refs.engineStatusTitle.textContent = offline
       ? engine?.status === "error"
-        ? "Engine failed to start"
+        ? t("settings.engine_failed_start")
         : client
-          ? "Browser engine unavailable"
-          : "Stockfish not found"
+          ? t("settings.engine_browser_unavail")
+          : t("settings.engine_sf_not_found")
       : ready
-        ? `${name} ready`
-        : `Starting ${name}`;
+        ? client
+          ? t("settings.engine_wasm_ready")
+          : t("settings.engine_ready_named", { name })
+        : client
+          ? t("settings.engine_wasm_loading")
+          : t("settings.engine_starting_named", { name });
   }
   if (refs.engineStatusCopy) {
     refs.engineStatusCopy.textContent = offline
-      ? engine?.message || engine?.note || (client ? "Reload the page to try again." : "Choose a Stockfish executable below.")
+      ? engine?.message || engine?.note || (client ? t("settings.engine_reload_retry") : t("settings.engine_choose_exe"))
       : client
-        ? engine?.note || "Stockfish Lite runs in this browser tab."
-        : engine?.path || "One engine process, one owner thread.";
+        ? t("settings.engine_copy")
+        : engine?.path || t("settings.engine_one_thread");
   }
   if (refs.engineStatusBadge) {
     refs.engineStatusBadge.textContent = offline
-      ? "MISSING"
+      ? t("settings.engine_badge_missing")
       : ready
-        ? "READY"
-        : "STARTING";
+        ? t("settings.engine_badge_ready")
+        : t("settings.engine_badge_starting");
     refs.engineStatusBadge.dataset.tone = offline ? "error" : ready ? "success" : "info";
   }
 }
 
-function openEngineDialog() {
-  if (!refs.engineDialog) return;
+function openSettingsDialog() {
+  if (!refs.settingsDialog) return;
   const input = $("engine-path-input");
   if (input) input.value = app.engine?.path || "";
   const select = $("engine-mode-select");
   if (select) select.value = app.engineMode;
   applyPublicWebChrome();
+  syncSettingsVisuals();
   renderEngineStatusCard();
-  openDialog(refs.engineDialog);
+  openDialog(refs.settingsDialog);
   requestAnimationFrame(() => {
-    if (isPublicWebMode()) ($("btn-engine-save") || select)?.focus();
-    else input?.focus();
+    const activeLangBtn = document.querySelector("[data-set-lang].is-active");
+    activeLangBtn?.focus();
   });
 }
 
@@ -1793,8 +1903,8 @@ async function configureEngine(event) {
   if (mode && mode !== app.engineMode) setEngineMode(mode);
   if (app.engineMode === "client_wasm") {
     toast({
-      title: "Browser engine selected",
-      description: "Stockfish Lite runs in this tab. Nothing is searched on the server.",
+      title: t("toast.engine_browser_title"),
+      description: t("toast.engine_browser_copy"),
       kind: "success",
       duration: 5000,
     });
@@ -1804,6 +1914,7 @@ async function configureEngine(event) {
   app.busy = true;
   const save = $("btn-engine-save");
   if (save) save.disabled = true;
+  let rendered = false;
   try {
     const result = await call("configure_engine_path", path || null);
     app.engine = result.engine || app.engine;
@@ -1812,30 +1923,34 @@ async function configureEngine(event) {
       app.game.engine = app.engine;
       app.game.evaluation = app.evaluation;
     }
+    app.busy = false;
     renderAll();
+    rendered = true;
     renderEngineStatusCard();
     if (app.engine?.available) {
       toast({
-        title: "Engine connected",
-        description: `${app.engine.name || "Stockfish"} is ready${app.engine.path ? ` · ${app.engine.path}` : ""}.`,
+        title: t("toast.engine_connected"),
+        description: `${app.engine.name || "Stockfish"} · ${t("settings.engine_badge_ready")}${app.engine.path ? ` · ${app.engine.path}` : ""}`,
         kind: "success",
         duration: 6000,
       });
       pollSoon(80);
     } else {
       toast({
-        title: "Engine not found",
-        description: app.engine?.message || "Check the path and try again.",
+        title: t("toast.engine_not_found"),
+        description: app.engine?.message || t("settings.engine_choose_exe"),
         kind: "error",
         duration: 7000,
       });
     }
   } catch (error) {
-    toast({ title: "Could not configure engine", description: composeError(error), kind: "error" });
+    app.busy = false;
+    toast({ title: t("toast.engine_failed"), description: composeError(error), kind: "error" });
   } finally {
     app.busy = false;
     if (save) save.disabled = false;
-    if (app.game) renderAll();
+    if (!rendered && app.game) renderAll();
+    flushQueuedRoomRefresh();
   }
 }
 
@@ -1934,7 +2049,7 @@ function wireShell() {
   });
 
   refs.newGameButton?.addEventListener("click", () => openNewGame());
-  refs.stageImport?.addEventListener("click", openImport);
+  refs.settingsButton?.addEventListener("click", openSettingsDialog);
   refs.reviewCtaButton?.addEventListener("click", () => {
     tabs.setActive("review");
     reviewPanel?.focusOrStart();
@@ -1953,10 +2068,8 @@ function wireShell() {
     if (!roomId) return;
     const copied = await copyText(shareRoomUrl(roomId));
     toast({
-      title: copied ? "Invite copied" : "Invite link",
-      description: copied
-        ? "Send it to your friend; they join as Black."
-        : shareRoomUrl(roomId),
+      title: copied ? t("toast.invite_copied") : t("toast.invite_link_title"),
+      description: copied ? t("toast.invite_copy") : shareRoomUrl(roomId),
       kind: copied ? "success" : "info",
       duration: 6000,
     });
@@ -1966,13 +2079,17 @@ function wireShell() {
   refs.declineDrawButton?.addEventListener("click", () => drawAction("decline"));
   $("engine-form")?.addEventListener("submit", configureEngine);
   $("btn-engine-auto")?.addEventListener("click", autoDetectEngine);
-  $("btn-engine-config")?.addEventListener("click", openEngineDialog);
-  $("btn-licenses")?.addEventListener("click", () => openDialog(refs.licensesDialog));
+  $("settings-sound-toggle")?.addEventListener("click", toggleSound);
+  $("settings-eval-toggle")?.addEventListener("click", toggleEval);
+  $("settings-arrows-toggle")?.addEventListener("click", toggleArrows);
+  for (const button of document.querySelectorAll("[data-set-lang]")) {
+    button.addEventListener("click", () => applyLanguage(button.dataset.setLang));
+  }
 
   for (const closer of document.querySelectorAll("[data-close-dialog]")) {
     closer.addEventListener("click", () => closeDialog(closer.closest("dialog")));
   }
-  for (const dialog of [refs.newGameDialog, refs.engineDialog, refs.licensesDialog]) {
+  for (const dialog of [refs.newGameDialog, refs.settingsDialog]) {
     dialog?.addEventListener("click", (event) => {
       if (event.target === dialog) closeDialog(dialog);
     });
@@ -2074,6 +2191,8 @@ function wireShell() {
 
   document.body.classList.toggle("eval-hidden", !app.evalVisible);
   syncSoundButton();
+  syncSettingsVisuals();
+  applyTranslations(document);
   const unlockAudio = () => sound.unlock();
   document.addEventListener("pointerdown", unlockAudio, { once: true });
   document.addEventListener("keydown", unlockAudio, { once: true });
@@ -2137,6 +2256,9 @@ function wireShell() {
     },
     playMove,
     flip: flipBoard,
+    setLang: applyLanguage,
+    getLang,
+    openSettings: openSettingsDialog,
     bridge: () => ({ mode: app.bridgeMode, info: app.apiInfo }),
   };
 }
@@ -2164,6 +2286,12 @@ function onKeyboard(event) {
   if (event.key === "Escape" && reviewPanel?.isRetrying()) {
     event.preventDefault();
     reviewPanel.exitRetry();
+    return;
+  }
+
+  if (event.key === "Escape" && (app.activeTab === "import" || app.activeTab === "history")) {
+    event.preventDefault();
+    tabs.setActive("moves");
     return;
   }
 

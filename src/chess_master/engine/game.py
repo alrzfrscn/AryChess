@@ -700,12 +700,21 @@ class GameSession:
         if not isinstance(move_input, str) or not move_input.strip():
             raise InvalidInputError("Enter a move in UCI or SAN notation.")
 
-        status = self.status()
-        if status["state"] != "in_progress":
-            raise GameOverError(
-                "The game is already over in this position.",
-                details={"state": status["state"], "reason": status["reason"]},
-            )
+        at_tip = self._view_ply == len(self._moves)
+        if self.mode == "online" or at_tip or self._timeout is not None:
+            status = self.status()
+            if status["state"] != "in_progress":
+                raise GameOverError(
+                    "The game is already over in this position.",
+                    details={"state": status["state"], "reason": status["reason"]},
+                )
+        else:
+            pos_status = position_status(self._board)
+            if pos_status["state"] != "in_progress":
+                raise GameOverError(
+                    "The game is already over in this position.",
+                    details={"state": pos_status["state"], "reason": pos_status["reason"]},
+                )
 
         move = self._parse_move(move_input)
         self._draw_offer_by = None
@@ -719,6 +728,8 @@ class GameSession:
         # Branching: playing from an earlier ply discards the old future.
         if self._view_ply < len(self._moves):
             del self._moves[self._view_ply :]
+            self._resigned_by = None
+            self._draw_agreed = False
 
         board.push(move)
         self._moves.append(
@@ -976,7 +987,12 @@ class GameSession:
             "total_plies": len(self._moves),
             "move_number": board.fullmove_number,
             "is_viewing_live": ply == len(self._moves),
-            "branch_available": ply < len(self._moves),
+            "branch_available": (
+                self.mode != "online"
+                and ply < len(self._moves)
+                and self._timeout is None
+                and position_status(board)["state"] == "in_progress"
+            ),
             "can_prev": ply > 0,
             "can_next": ply < len(self._moves),
             "last_move": last_move,

@@ -3,6 +3,7 @@
  * renders them and turns a click into a board move or a study line. */
 
 import { bridgeMode, call, getJson } from "./api.js";
+import { t } from "./i18n.js";
 import { Chess } from "../vendor/chess.js/chess.js";
 import { app, canHumanMove, START_FEN } from "./state.js";
 import { el } from "./ui.js";
@@ -209,17 +210,17 @@ export class OpeningExplorer {
   render() {
     const data = this.data || {};
     const current = data.current || {};
-    const name = current.full_name || current.name || "Starting position";
+    const name = current.full_name || current.name || t("status.initial_position");
     if (this.refs.eco) this.refs.eco.textContent = current.eco || "—";
     if (this.refs.name) this.refs.name.textContent = name;
     if (this.refs.variation) {
       this.refs.variation.textContent = current.variation
         ? current.variation
         : current.last_book_ply
-          ? `${current.last_book_ply} book plies deep`
+          ? t("moves.explorer_plies_deep", { count: current.last_book_ply })
           : data.transposed
-            ? "Transposed into book"
-            : "Play a book move or browse the ECO dictionary.";
+            ? t("moves.explorer_transposed")
+            : t("moves.explorer_book_hint");
     }
     if (this.refs.toggleSub) {
       this.refs.toggleSub.textContent = current.eco ? `${current.eco} · ${name}` : name;
@@ -235,7 +236,7 @@ export class OpeningExplorer {
         button.dataset.uci = item.uci;
         button.dataset.from = item.from;
         button.dataset.to = item.to;
-        button.title = `${item.san} — ${item.full_name || item.name} · ${item.line_count} lines (${item.share_pct}%)`;
+        button.title = `${item.san} — ${item.full_name || item.name} · ${t("moves.explorer_line_count", { count: item.line_count, pct: item.share_pct })}`;
 
         const san = el("span", "opening-move-san", item.san);
         const body = el("span", "opening-move-body");
@@ -267,7 +268,11 @@ export class OpeningExplorer {
       button.type = "button";
       button.dataset.line = opening.uci_line || "";
       button.dataset.label = opening.full_name || opening.name || "";
-      button.title = `${opening.full_name} · ${opening.ply_count} plies`;
+      const plyText =
+        opening.ply_count === 1
+          ? t("status.plies_count_one")
+          : t("status.plies_count_other", { count: opening.ply_count });
+      button.title = `${opening.full_name} · ${plyText}`;
       button.append(
         el("span", "opening-result-eco", opening.eco || "—"),
         el("span", "opening-result-name", opening.full_name || opening.name),
@@ -276,7 +281,7 @@ export class OpeningExplorer {
       fragment.append(button);
     }
     if (!openings.length) {
-      fragment.append(el("p", "opening-empty", "No opening matched that search."));
+      fragment.append(el("p", "opening-empty", t("moves.explorer_no_match")));
     }
     container.replaceChildren(fragment);
     container.hidden = false;

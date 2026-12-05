@@ -30,6 +30,8 @@ export class TabController {
     this.ink = ink;
     this.onChange = onChange || (() => {});
     this.tabs = [...tablist.querySelectorAll("[data-tab]")];
+    const scope = tablist.closest(".inspector") || document;
+    this.panels = [...scope.querySelectorAll('.tab-panel[role="tabpanel"]')];
     this.active = null;
 
     for (const tab of this.tabs) {
@@ -50,9 +52,12 @@ export class TabController {
   onKeydown(event) {
     const current = this.tabs.indexOf(document.activeElement);
     if (current < 0) return;
+    const rtl = document.documentElement.dir === "rtl";
+    const forwardKey = rtl ? "ArrowLeft" : "ArrowRight";
+    const backwardKey = rtl ? "ArrowRight" : "ArrowLeft";
     let next = null;
-    if (event.key === "ArrowRight") next = (current + 1) % this.tabs.length;
-    if (event.key === "ArrowLeft") next = (current - 1 + this.tabs.length) % this.tabs.length;
+    if (event.key === forwardKey) next = (current + 1) % this.tabs.length;
+    if (event.key === backwardKey) next = (current - 1 + this.tabs.length) % this.tabs.length;
     if (event.key === "Home") next = 0;
     if (event.key === "End") next = this.tabs.length - 1;
     if (next === null) return;
@@ -63,25 +68,27 @@ export class TabController {
 
   setActive(name, { focus = false, silent = false } = {}) {
     if (!name) return;
-    const tab = this.tabs.find((item) => item.dataset.tab === name);
-    if (!tab) return;
+    const tab = this.tabs.find((item) => item.dataset.tab === name) || null;
+    const targetPanel = this.panels.find((panel) => panel.id === `panel-${name}`) || null;
+    if (!tab && !targetPanel) return;
     this.active = name;
 
     for (const item of this.tabs) {
       const selected = item === tab;
       item.classList.toggle("is-active", selected);
       item.setAttribute("aria-selected", String(selected));
-      item.tabIndex = selected ? 0 : -1;
+      item.tabIndex = selected || (!tab && item === this.tabs[0]) ? 0 : -1;
       if (selected && focus) item.focus();
     }
 
-    const panelId = tab.getAttribute("aria-controls");
-    for (const tabItem of this.tabs) {
-      const panel = document.getElementById(tabItem.getAttribute("aria-controls"));
-      if (!panel) continue;
-      const selected = tabItem.getAttribute("aria-controls") === panelId;
+    for (const panel of this.panels) {
+      const selected = panel.id === `panel-${name}`;
       panel.hidden = !selected;
       panel.classList.toggle("is-active", selected);
+    }
+
+    for (const btn of document.querySelectorAll(".sidebar [data-open-tab]")) {
+      btn.classList.toggle("is-active", btn.dataset.openTab === name);
     }
 
     requestAnimationFrame(() => this.positionInk());
@@ -91,11 +98,15 @@ export class TabController {
   positionInk() {
     if (!this.ink || !this.active) return;
     const tab = this.tabs.find((item) => item.dataset.tab === this.active);
-    if (!tab) return;
-    const style = getComputedStyle(this.tablist);
-    const paddingLeft = parseFloat(style.paddingLeft) || 0;
-    this.ink.style.left = `${tab.offsetLeft - paddingLeft}px`;
-    this.ink.style.width = `${tab.offsetWidth}px`;
+    if (!tab) {
+      this.ink.style.opacity = "0";
+      return;
+    }
+    const listRect = this.tablist.getBoundingClientRect();
+    const tabRect = tab.getBoundingClientRect();
+    this.ink.style.opacity = "1";
+    this.ink.style.left = `${tabRect.left - listRect.left}px`;
+    this.ink.style.width = `${tabRect.width}px`;
   }
 }
 

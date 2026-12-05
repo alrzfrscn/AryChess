@@ -396,3 +396,55 @@ def test_stockfish_custom_fen_with_black_to_move() -> None:
     assert moved["turn"] == "white"
     assert moved["moves"][0]["san"] == "Kf6"
 
+
+def test_branch_from_history_in_checkmated_pass_play_game() -> None:
+    session = GameSession.new_game("pass_play")
+    for move in ("e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7"):
+        session.make_move(move)
+
+    assert session.status()["state"] == "checkmate"
+    with pytest.raises(GameOverError):
+        session.make_move("e8e7")
+
+    viewed = session.navigate_ply(5)
+    assert viewed["branch_available"] is True
+    assert viewed["ply"] == 5
+
+    branched = session.make_move("f8c5")
+    assert branched["status"]["state"] == "in_progress"
+    assert branched["headers"]["Result"] == "*"
+    assert branched["ply"] == 6
+    assert branched["total_plies"] == 6
+    assert branched["moves"][-1]["san"] == "Bc5"
+
+
+def test_branch_after_resignation_in_local_game() -> None:
+    session = GameSession.new_game("pass_play")
+    session.make_move("e2e4")
+    session.make_move("e7e5")
+    session.resign("white")
+    assert session.status()["state"] == "resigned"
+
+    session.navigate_ply(1)
+    branched = session.make_move("c7c5")
+    assert branched["status"]["state"] == "in_progress"
+    assert branched["headers"]["Result"] == "*"
+    assert branched["total_plies"] == 2
+    assert branched["moves"][-1]["san"] == "c5"
+
+
+def test_branch_in_stockfish_game_when_human_steps_back() -> None:
+    session = GameSession.new_game("stockfish", {"player_color": "white", "bot_elo": 1200})
+    for move in ("e2e4", "e7e5", "g1f3", "b8c6"):
+        session.make_move(move)
+
+    viewed = session.navigate_ply(2)
+    assert viewed["branch_available"] is True
+    assert viewed["turn"] == "white"
+
+    branched = session.make_move("f1c4")
+    assert branched["total_plies"] == 3
+    assert branched["turn"] == "black"
+    assert branched["moves"][-1]["san"] == "Bc4"
+
+

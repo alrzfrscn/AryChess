@@ -1,6 +1,7 @@
 /** Board editor and endgame drill picker for the Import workspace. */
 
 import { Chess, validateFen } from "../vendor/chess.js/chess.js";
+import { t, translateColor, translateDrill } from "./i18n.js";
 import { START_FEN } from "./state.js";
 
 const KINGS_FEN = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
@@ -174,8 +175,16 @@ export class EditorPanel {
     if (this.body) this.body.hidden = !next;
     if (this.card) this.card.classList.toggle("is-active", next);
     this.toggle?.setAttribute("aria-pressed", String(next));
-    if (this.toggleLabel) this.toggleLabel.textContent = next ? "Close editor" : "Open editor";
+    if (this.toggleLabel) this.toggleLabel.textContent = next ? t("editor.close_editor") : t("editor.open_editor");
     this.moveFrom = null;
+    this.sync();
+  }
+
+  refreshLocale() {
+    if (this.toggleLabel) {
+      this.toggleLabel.textContent = this.active ? t("editor.close_editor") : t("editor.open_editor");
+    }
+    this.setDrills(this.drills);
     this.sync();
   }
 
@@ -307,8 +316,8 @@ export class EditorPanel {
     const result = validateFen(fen);
     if (!result.ok) {
       const message = result.error.replace(/^Invalid FEN:\s*/, "");
-      if (/king/i.test(message)) return { ok: false, message: "A legal position needs exactly one king for each side." };
-      if (/pawn/i.test(message)) return { ok: false, message: "Pawns cannot stand on the first or eighth rank." };
+      if (/king/i.test(message)) return { ok: false, message: t("editor.need_two_kings") };
+      if (/pawn/i.test(message)) return { ok: false, message: t("editor.pawns_back_rank") };
       return { ok: false, message };
     }
 
@@ -326,10 +335,10 @@ export class EditorPanel {
       }
     }
     if (whitePawns > 8 || blackPawns > 8) {
-      return { ok: false, message: "A side cannot have more than eight pawns." };
+      return { ok: false, message: t("editor.max_pawns") };
     }
     if (whitePieces > 16 || blackPieces > 16) {
-      return { ok: false, message: "A side cannot have more than sixteen pieces." };
+      return { ok: false, message: t("editor.max_pieces") };
     }
 
     for (const [right, [kingSquare, rookSquare, king, rook]] of Object.entries(HOME)) {
@@ -339,24 +348,22 @@ export class EditorPanel {
       ) {
         return {
           ok: false,
-          message: "Castling rights do not match the king and rook placement.",
+          message: t("editor.castling_mismatch"),
         };
       }
     }
 
-    // The side that is not to move may not be in check (this also catches
-    // adjacent kings). Flip the turn and ask chess.js directly.
     const fields = fen.split(" ");
     fields[1] = fields[1] === "w" ? "b" : "w";
     try {
       if (new Chess(fields.join(" ")).isCheck()) {
-        return { ok: false, message: "The side that is not to move is in check." };
+        return { ok: false, message: t("editor.opponent_in_check") };
       }
     } catch {
-      return { ok: false, message: "That position could not be read. Check the piece placement." };
+      return { ok: false, message: t("editor.fen_unreadable") };
     }
 
-    return { ok: true, message: "Legal position", fen };
+    return { ok: true, message: t("editor.valid"), fen };
   }
 
   sync() {
@@ -369,7 +376,7 @@ export class EditorPanel {
       this.status.classList.toggle("is-error", !check.ok);
       this.statusText.textContent =
         check.ok && this.moveFrom
-          ? `Selected ${this.moveFrom} — click a destination square.`
+          ? t("editor.selected_square", { square: this.moveFrom })
           : check.message;
       if (this.statusIcon) {
         this.statusIcon.innerHTML = `<use href="${check.ok ? STATUS_ICONS.legal : STATUS_ICONS.error}" />`;
@@ -402,7 +409,8 @@ export class EditorPanel {
     this.drills = Array.isArray(drills) ? drills : [];
     if (!this.drillList) return;
     const fragment = document.createDocumentFragment();
-    for (const drill of this.drills) {
+    for (const rawDrill of this.drills) {
+      const drill = translateDrill(rawDrill);
       const card = document.createElement("article");
       card.className = "drill-card";
       card.title = drill.hint || "";
@@ -410,7 +418,7 @@ export class EditorPanel {
       const head = document.createElement("div");
       head.className = "drill-head";
       head.append(this.badge(drill.category, "info"));
-      head.append(this.badge(drill.difficulty, drill.difficulty === "Beginner" ? "success" : "warning"));
+      head.append(this.badge(drill.difficulty_label || drill.difficulty, rawDrill.difficulty === "Beginner" ? "success" : "warning"));
 
       const title = document.createElement("h3");
       title.textContent = drill.title;
@@ -423,12 +431,12 @@ export class EditorPanel {
       foot.className = "drill-foot";
       const meta = document.createElement("span");
       meta.className = "drill-meta";
-      meta.textContent = `${drill.player_color === "white" ? "White" : "Black"} · ≈${drill.recommended_elo} Elo`;
+      meta.textContent = `${translateColor(drill.player_color)} · ≈${drill.recommended_elo} Elo`;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "btn btn-quiet btn-compact";
       button.dataset.drill = drill.id;
-      button.textContent = "Practice vs Stockfish";
+      button.textContent = `${t("editor.practice_vs_sf")} · ${t("newgame.mode_sf")}`;
       button.addEventListener("click", () => this.onStartDrill(drill.id));
       foot.append(meta, button);
 

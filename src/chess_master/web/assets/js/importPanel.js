@@ -1,25 +1,30 @@
 /** Import, quick-load and export drawer. */
 
 import { call, detailLines, errorMessage } from "./api.js";
-import { exportFilename, player, START_FEN } from "./state.js";
+import { t, translateColor, translateErrorMessage, translateSample } from "./i18n.js";
+import { exportFilename, modeTitle, player, START_FEN } from "./state.js";
 import { copyText, downloadText, toast } from "./ui.js";
 
-const FORMAT_COPY = {
-  pgn: {
-    label: "Paste a game",
-    hint: "Headers & comments welcome",
-    button: "Import PGN",
-    busy: "Reading game…",
-    placeholder: null,
-  },
-  fen: {
-    label: "Paste a position",
-    hint: "Standard FEN · side to move included",
-    button: "Load FEN",
-    busy: "Setting position…",
-    placeholder: START_FEN,
-  },
-};
+let pgnPlaceholder = "";
+
+function formatCopy(format) {
+  if (format === "fen") {
+    return {
+      label: t("import.fen_label"),
+      hint: t("import.fen_hint"),
+      button: t("import.fen_button"),
+      busy: t("import.fen_busy"),
+      placeholder: START_FEN,
+    };
+  }
+  return {
+    label: t("import.pgn_label"),
+    hint: t("import.pgn_hint"),
+    button: t("import.pgn_button"),
+    busy: t("import.pgn_busy"),
+    placeholder: pgnPlaceholder,
+  };
+}
 
 export class ImportPanel {
   constructor({ onGameChanged, onTabRequested, notify = toast } = {}) {
@@ -46,7 +51,7 @@ export class ImportPanel {
     this.exportArea = document.getElementById("export-pgn");
     this.exportMeta = document.getElementById("export-meta");
 
-    FORMAT_COPY.pgn.placeholder = this.textarea ? this.textarea.placeholder : "";
+    pgnPlaceholder = this.textarea ? this.textarea.placeholder : "";
 
     for (const button of document.querySelectorAll("[data-format]")) {
       button.addEventListener("click", () => this.setFormat(button.dataset.format));
@@ -71,9 +76,9 @@ export class ImportPanel {
   }
 
   setFormat(format) {
-    if (!FORMAT_COPY[format] || this.busy) return;
+    if ((format !== "pgn" && format !== "fen") || this.busy) return;
     this.format = format;
-    const copy = FORMAT_COPY[format];
+    const copy = formatCopy(format);
     for (const button of document.querySelectorAll("[data-format]")) {
       const selected = button.dataset.format === format;
       button.classList.toggle("is-active", selected);
@@ -89,16 +94,23 @@ export class ImportPanel {
     this.hideFeedback();
   }
 
+  refreshLocale() {
+    this.setFormat(this.format);
+    this.setSamples(this.samples);
+    if (this.game) this.setGame(this.game);
+  }
+
   setSamples(samples) {
     this.samples = Array.isArray(samples) ? samples : [];
     if (!this.samplesEl) return;
     const fragment = document.createDocumentFragment();
-    for (const sample of this.samples) {
+    for (const rawSample of this.samples) {
+      const sample = translateSample(rawSample);
       const button = document.createElement("button");
       button.type = "button";
       button.className = "sample-item";
       button.dataset.sample = sample.id;
-      button.title = `Load ${sample.label}`;
+      button.title = t("import.load_sample", { label: sample.label });
 
       const mark = document.createElement("span");
       mark.className = "sample-mark";
@@ -128,7 +140,10 @@ export class ImportPanel {
   setGame(game) {
     this.game = game;
     if (this.exportMeta && game) {
-      this.exportMeta.textContent = `${game.total_plies} ${game.total_plies === 1 ? "ply" : "plies"}`;
+      this.exportMeta.textContent =
+        game.total_plies === 1
+          ? t("status.plies_count_one")
+          : t("status.plies_count_other", { count: game.total_plies });
     }
   }
 
@@ -140,7 +155,10 @@ export class ImportPanel {
       if (sequence !== this.exportSeq) return;
       this.exportArea.value = data.pgn || "";
       if (this.exportMeta) {
-        this.exportMeta.textContent = `${data.total_plies} ${data.total_plies === 1 ? "ply" : "plies"}`;
+        this.exportMeta.textContent =
+          data.total_plies === 1
+            ? t("status.plies_count_one")
+            : t("status.plies_count_other", { count: data.total_plies });
       }
     } catch (error) {
       if (sequence === this.exportSeq) {
@@ -156,10 +174,8 @@ export class ImportPanel {
     if (!text) {
       this.showFeedback(
         "error",
-        this.format === "pgn" ? "Paste a PGN first" : "Paste a FEN first",
-        this.format === "pgn"
-          ? "A game needs at least a move or two. Try a sample from Quick load."
-          : "A FEN describes all 64 squares, the side to move, castling and en passant.",
+        this.format === "pgn" ? t("import.paste_pgn_empty") : t("import.paste_fen_empty"),
+        this.format === "pgn" ? t("import.paste_pgn_copy") : t("import.paste_fen_copy"),
       );
       this.textarea.focus();
       return;
@@ -169,15 +185,16 @@ export class ImportPanel {
 
   async importSample(sample) {
     if (!sample || this.busy) return;
-    this.setFormat(sample.kind === "fen" ? "fen" : "pgn");
-    if (this.textarea) this.textarea.value = sample.text || "";
-    await this.loadText(sample.kind === "fen" ? "fen" : "pgn", sample.text || "", { sample: sample.label });
+    const localSample = translateSample(sample);
+    this.setFormat(localSample.kind === "fen" ? "fen" : "pgn");
+    if (this.textarea) this.textarea.value = localSample.text || "";
+    await this.loadText(localSample.kind === "fen" ? "fen" : "pgn", localSample.text || "", { sample: localSample.label });
   }
 
   async loadText(format, text, { sample = null } = {}) {
     if (this.busy) return;
     this.setBusy(true);
-    const copy = FORMAT_COPY[format];
+    const copy = formatCopy(format);
     if (this.importButtonLabel) this.importButtonLabel.textContent = copy.busy;
     if (this.textarea) this.textarea.classList.add("busy");
 
@@ -187,28 +204,32 @@ export class ImportPanel {
       this.hideFeedback();
       const white = player(state, "white").name;
       const black = player(state, "black").name;
-      const title = format === "fen" ? "Position loaded" : "Game imported";
+      const title = format === "fen" ? t("import.pos_loaded") : t("import.game_imported");
+      const plyText =
+        state.total_plies === 1
+          ? t("status.plies_count_one")
+          : t("status.plies_count_other", { count: state.total_plies });
       const description =
         format === "fen"
-          ? `${state.mode_label || "Position"} · ${state.turn} to move`
-          : `${white} vs ${black} · ${state.total_plies} plies`;
+          ? `${modeTitle(state)} · ${t("status.color_to_move", { color: translateColor(state.turn) })}`
+          : `${white} vs ${black} · ${plyText}`;
 
       this.notify({ title, description, kind: "success" });
       if (format === "pgn" && state.import_meta) {
         const meta = state.import_meta;
         if (meta.warnings && meta.warnings.length) {
-          this.notify({ title: "Main line only", description: meta.warnings[0], kind: "warning", duration: 6000 });
+          this.notify({ title: t("import.main_line_only"), description: meta.warnings[0], kind: "warning", duration: 6000 });
         } else if (meta.comment_count) {
           this.notify({
-            title: "Comments preserved",
-            description: `${meta.comment_count} ${meta.comment_count === 1 ? "comment" : "comments"} will survive export.`,
+            title: t("import.comments_preserved"),
+            description: t("import.comments_copy", { count: meta.comment_count }),
             kind: "info",
             duration: 3400,
           });
         }
       }
       if (sample) {
-        this.notify({ title: sample, description: "Loaded into the study board.", kind: "info", duration: 2600 });
+        this.notify({ title: sample, description: t("import.sample_loaded"), kind: "info", duration: 2600 });
       }
 
       this.onGameChanged(state);
@@ -218,13 +239,13 @@ export class ImportPanel {
       const details = detailLines(error);
       this.showFeedback(
         "error",
-        format === "fen" ? "That position was rejected" : "That game could not be imported",
-        `${errorMessage(error)}${details ? ` · ${details}` : ""}`,
+        format === "fen" ? t("import.fen_rejected") : t("import.pgn_rejected"),
+        `${translateErrorMessage(errorMessage(error))}${details ? ` · ${details}` : ""}`,
       );
       this.textarea?.focus();
     } finally {
       this.setBusy(false);
-      if (this.importButtonLabel) this.importButtonLabel.textContent = FORMAT_COPY[this.format].button;
+      if (this.importButtonLabel) this.importButtonLabel.textContent = formatCopy(this.format).button;
       if (this.textarea) this.textarea.classList.remove("busy");
     }
   }
@@ -258,8 +279,8 @@ export class ImportPanel {
     if (!pgn) return;
     const copied = await copyText(pgn);
     this.notify({
-      title: copied ? "PGN copied" : "Copy unavailable",
-      description: copied ? "The current main line is on your clipboard." : "Select the export field and copy manually.",
+      title: copied ? t("import.pgn_copied") : t("import.copy_unavailable"),
+      description: copied ? t("import.pgn_copied_copy") : t("import.manual_copy"),
       kind: copied ? "success" : "warning",
     });
   }
@@ -269,8 +290,8 @@ export class ImportPanel {
     if (!fen) return;
     copyText(fen).then((copied) => {
       this.notify({
-        title: copied ? "FEN copied" : "Copy unavailable",
-        description: copied ? fen : "Select the position text and copy manually.",
+        title: copied ? t("import.fen_copied") : t("import.copy_unavailable"),
+        description: copied ? fen : t("import.manual_copy"),
         kind: copied ? "success" : "warning",
       });
     });
@@ -280,6 +301,6 @@ export class ImportPanel {
     const pgn = this.exportArea ? this.exportArea.value : "";
     if (!pgn || !this.game) return;
     downloadText(exportFilename(this.game), pgn);
-    this.notify({ title: "PGN saved", description: exportFilename(this.game), kind: "success" });
+    this.notify({ title: t("import.pgn_saved"), description: exportFilename(this.game), kind: "success" });
   }
 }

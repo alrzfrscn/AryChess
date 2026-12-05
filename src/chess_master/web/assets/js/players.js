@@ -1,6 +1,7 @@
 /** Player banners, captured material and the to-move glow. */
 
-import { app, initials, player, titleCase } from "./state.js";
+import { t, translateColor } from "./i18n.js";
+import { app, player, playerAvatarText } from "./state.js";
 
 const PIECE_LETTERS = { p: "P", n: "N", b: "B", r: "R", q: "Q", k: "K" };
 
@@ -68,7 +69,7 @@ function renderClock(banner, game, color) {
     badge.textContent = increment ? `+${increment / 1000}` : "";
     badge.hidden = !increment;
   }
-  element.title = clocks.label ? `${clocks.label} · ${titleCase(color)}` : "";
+  element.title = clocks.label ? `${clocks.label} · ${translateColor(color)}` : "";
 }
 
 /** Repaint both banner clocks; the 100 ms ticker calls this directly. */
@@ -99,10 +100,17 @@ function renderBanner(banner, game, color) {
   banner.classList.toggle("is-engine", Boolean(info.is_engine));
 
   const avatarText = banner.querySelector("[data-avatar-text]");
-  if (avatarText) avatarText.textContent = info.is_engine ? "SF" : initials(info.name, color);
+  if (avatarText) avatarText.textContent = playerAvatarText(info.name, color, info.is_engine);
 
   const name = banner.querySelector("[data-name]");
-  if (name) name.textContent = info.name || titleCase(color);
+  if (name) {
+    const rawName = String(info.name || "").trim();
+    if (!rawName || rawName === "White" || rawName === "Black") {
+      name.textContent = translateColor(color);
+    } else {
+      name.textContent = rawName;
+    }
+  }
 
   const title = banner.querySelector("[data-title]");
   if (title) {
@@ -117,7 +125,7 @@ function renderBanner(banner, game, color) {
   }
 
   const side = banner.querySelector("[data-side]");
-  if (side) side.textContent = titleCase(color);
+  if (side) side.textContent = translateColor(color);
 
   const engine = banner.querySelector("[data-engine]");
   if (engine) engine.hidden = !info.is_engine;
@@ -125,7 +133,7 @@ function renderBanner(banner, game, color) {
   const turn = banner.querySelector("[data-turn]");
   if (turn) {
     turn.hidden = !active;
-    turn.textContent = thinking ? "Thinking…" : "To move";
+    turn.textContent = thinking ? t("player.thinking_badge") : t("player.to_move_flag");
   }
 
   const captured = banner.querySelector("[data-captured]");

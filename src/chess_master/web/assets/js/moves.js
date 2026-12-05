@@ -1,6 +1,6 @@
 /** Move timeline and position summary. */
 
-import { positionSubtitle, positionTitle, resultLabel, titleCase } from "./state.js";
+import { positionSubtitle, positionTitle, resultLabel, turnDescription } from "./state.js";
 
 export function renderMoves(game, refs) {
   if (!game) return;
@@ -113,25 +113,9 @@ export function renderMoves(game, refs) {
     }
   }
 
-  if (refs.turnLabel) refs.turnLabel.textContent = statusLine(game);
+  if (refs.turnLabel) refs.turnLabel.textContent = turnDescription(game);
   if (refs.turnDot) {
     refs.turnDot.classList.toggle("is-black", game.turn === "black");
     refs.turnDot.classList.toggle("is-check", Boolean(game.status.check));
   }
-}
-
-function statusLine(game) {
-  if (game.status.state === "checkmate") {
-    return `${titleCase(game.status.winner)} wins by checkmate`;
-  }
-  if (game.status.state === "draw") {
-    return "Draw";
-  }
-  if (game.status.state === "timeout") {
-    return `${titleCase(game.status.winner)} wins on time`;
-  }
-  if (game.engine && game.engine.thinking) {
-    return "Stockfish is thinking…";
-  }
-  return `${titleCase(game.turn)} to move${game.status.check ? " · check" : ""}`;
 }

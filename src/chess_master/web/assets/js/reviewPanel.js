@@ -3,9 +3,10 @@
  * so this module never needs an engine call to step through a line. */
 
 import { bridgeMode, call, errorMessage, shareGameUrl } from "./api.js";
+import { t, translateClassification, translateCoachExplanation, translateColor, translateErrorMessage, translatePhase } from "./i18n.js";
 import { Chess } from "../vendor/chess.js/chess.js";
 import { sound } from "./sound.js";
-import { initials } from "./state.js";
+import { playerAvatarText } from "./state.js";
 import { copyText, el, svgEl, toast } from "./ui.js";
 
 const PRESET_DEPTH = { fast: 10, standard: 14, deep: 16 };
@@ -75,9 +76,19 @@ function formatEval(cp, mate) {
   return `${numeric > 0 ? "+" : ""}${numeric.toFixed(1)}`;
 }
 
+function phaseLabel(phase) {
+  const key = `review.phase_${String(phase || "").toLowerCase()}`;
+  const value = t(key);
+  return value === key ? PHASE_LABEL[phase] || t("review.phase_running") : value;
+}
+
+function tierLabel(tier) {
+  return translateClassification(tier) || CLASS_META[tier]?.label || tier || "";
+}
+
 function evalTransition(move) {
   if (!move) return "—";
-  if (move.is_book) return "Book";
+  if (move.is_book) return tierLabel("book");
   const before = formatEval(move.eval_before, move.mate_before);
   const after = formatEval(move.eval_after, move.mate_after);
   if (before === "—" && after === "—") return "—";
@@ -377,6 +388,11 @@ export class ReviewPanel {
     this.render();
   }
 
+  refreshLocale() {
+    this.render();
+    if (this.report) this.renderDashboard();
+  }
+
   renderPreset() {
     for (const button of document.querySelectorAll("[data-review-preset]")) {
       const active = button.dataset.reviewPreset === this.preset;
@@ -387,8 +403,8 @@ export class ReviewPanel {
     if (this.refs.model) {
       const depth = PRESET_DEPTH[this.preset] || 14;
       const confirm = Math.min(depth + 2, 18);
-      const engine = this.isClientEngine() ? "Browser WASM · " : "";
-      this.refs.model.textContent = `${engine}Lichess logistic · depth ${depth} · confirm ${confirm} · MultiPV 3`;
+      const engine = this.isClientEngine() ? `${t("review.browser_wasm_tag")} · ` : "";
+      this.refs.model.textContent = t("review.model_line", { engine, depth, confirm });
     }
   }
 
@@ -399,7 +415,7 @@ export class ReviewPanel {
     const complete = status === "complete";
     const hasReport = Boolean(this.report);
     const progress = review?.progress || { done: 0, total: 0, percent: 0, phase: status };
-    const percent = Math.max(0, Math.min(100, Number(progress.percent) || 0));
+    const pct = Math.max(0, Math.min(100, Number(progress.percent) || 0));
 
     if (this.refs.hero) this.refs.hero.hidden = hasReport;
     if (this.refs.dashboard) this.refs.dashboard.hidden = !hasReport;
@@ -409,64 +425,64 @@ export class ReviewPanel {
     if (this.refs.cancel) this.refs.cancel.hidden = !running;
     if (this.refs.runLabel) {
       this.refs.runLabel.textContent = running
-        ? "Reviewing…"
+        ? t("review.btn_reviewing")
         : complete
-          ? "Review again"
+          ? t("review.rerun_btn")
           : status === "failed"
-            ? "Retry review"
-            : "Run game review";
+            ? t("review.btn_retry_review")
+            : t("review.start_btn");
     }
     this.renderPreset();
 
     if (this.refs.chip) {
       this.refs.chip.textContent = running
-        ? "Reviewing"
+        ? t("review.chip_reviewing")
         : complete
-          ? "Complete"
+          ? t("review.chip_complete")
           : status === "cancelled"
-            ? "Cancelled"
+            ? t("review.chip_cancelled")
             : status === "failed"
-              ? "Failed"
-              : "Ready";
+              ? t("review.chip_failed")
+              : t("moves.explorer_ready");
       this.refs.chip.classList.toggle("panel-chip-warm", running || complete);
       this.refs.chip.classList.toggle("is-error", status === "failed");
     }
 
     if (this.refs.progress) this.refs.progress.hidden = !running;
     if (this.refs.progressPhase) {
-      this.refs.progressPhase.textContent = PHASE_LABEL[progress.phase] || "Working";
+      this.refs.progressPhase.textContent = phaseLabel(progress.phase);
     }
     if (this.refs.progressCount) {
       this.refs.progressCount.textContent = `${progress.done || 0} / ${progress.total || 0}`;
     }
-    if (this.refs.progressFill) this.refs.progressFill.style.width = `${percent}%`;
+    if (this.refs.progressFill) this.refs.progressFill.style.width = `${pct}%`;
 
     if (this.refs.heroTitle) {
       this.refs.heroTitle.textContent = running
-        ? "Reviewing every decision…"
+        ? t("review.hero_running_title")
         : complete
-          ? "Review complete."
+          ? t("review.hero_complete_title")
           : status === "cancelled"
-            ? "Review cancelled."
+            ? t("review.hero_cancelled_title")
             : status === "failed"
-              ? "Review could not finish."
-              : "See the game behind the moves.";
+              ? t("review.hero_failed_title")
+              : t("review.title");
     }
     if (this.refs.heroCopy) {
       const client = this.isClientEngine();
       this.refs.heroCopy.textContent = running
         ? client
-          ? "This browser is grading positions with Stockfish Lite. You can navigate the board; the review keeps its game line."
-          : "The shared Stockfish worker is grading positions. You can navigate the board; the review keeps its game line."
+          ? t("review.hero_running_client")
+          : t("review.hero_running_server")
         : complete
-          ? "Brilliant and Great candidates were re-checked two plies deeper. Every percentage below is final."
+          ? t("review.hero_complete_copy")
           : status === "cancelled"
-            ? "Nothing was committed. Start again when the table is quiet."
+            ? t("review.hero_cancelled_copy")
             : status === "failed"
-              ? review?.error || "The engine did not finish the review."
+              ? translateErrorMessage(review?.error) || t("review.hero_failed_copy")
               : client
-                ? "Stockfish Lite grades every non-book ply in this tab, confirms Brilliant and Great moves two plies deeper, and sends the results to the Python review model."
-                : "Stockfish grades every non-book ply, confirms Brilliant and Great moves two plies deeper, and measures accuracy with the approved review model.";
+                ? t("review.hero_idle_client")
+                : t("review.hero_idle_server");
     }
 
     if (hasReport) {
@@ -480,12 +496,20 @@ export class ReviewPanel {
   renderDashboard() {
     const report = this.report;
     if (!report) return;
+    const presetKey = `review.preset_${String(report.preset || this.preset || "standard").toLowerCase()}`;
+    const presetName = t(presetKey) === presetKey ? report.preset_label || "Standard" : t(presetKey);
     if (this.refs.dashboardPreset) {
-      this.refs.dashboardPreset.textContent = `${report.preset_label || "Standard"} · depth ${report.engine?.depth || 14}`;
+      this.refs.dashboardPreset.textContent = `${presetName} · ${t("review.preset_depth", { depth: report.engine?.depth || 14 })}`;
     }
     if (this.refs.dashboardSub) {
       const keyCount = report.key_moments?.length || 0;
-      this.refs.dashboardSub.textContent = `${report.totals?.plies || 0} plies · ${keyCount} key moment${keyCount === 1 ? "" : "s"} · ${report.totals?.confirmed_positions || 0} confirmed`;
+      const keyUnit = keyCount === 1 ? t("review.key_unit_one") : t("review.key_unit_other");
+      this.refs.dashboardSub.textContent = t("review.dashboard_sub", {
+        plies: report.totals?.plies || 0,
+        keys: keyCount,
+        keyUnit,
+        confirmed: report.totals?.confirmed_positions || 0,
+      });
     }
     this.renderOpening(report.opening);
     this.renderChart();
@@ -509,7 +533,7 @@ export class ReviewPanel {
     if (!chart) return;
     chart.replaceChildren();
     if (points.length < 2) {
-      if (this.refs.chartPly) this.refs.chartPly.textContent = "No curve";
+      if (this.refs.chartPly) this.refs.chartPly.textContent = t("review.no_curve");
       if (this.refs.chartEval) this.refs.chartEval.textContent = "—";
       return;
     }
@@ -703,7 +727,7 @@ export class ReviewPanel {
     if (ply === 0) {
       this.currentMove = null;
       if (this.refs.coachNumber) this.refs.coachNumber.textContent = "—";
-      if (this.refs.coachSan) this.refs.coachSan.textContent = "Starting position";
+      if (this.refs.coachSan) this.refs.coachSan.textContent = t("status.initial_position");
       if (this.refs.coachPill) this.refs.coachPill.hidden = true;
       if (this.refs.coachForced) this.refs.coachForced.hidden = true;
       if (this.refs.coachAccuracy) this.refs.coachAccuracy.textContent = "—";
@@ -712,8 +736,7 @@ export class ReviewPanel {
         this.refs.coachEval.textContent = point ? formatEval(point.eval_cp, point.mate) : "—";
       }
       if (this.refs.coachBody) {
-        this.refs.coachBody.textContent =
-          "The starting point. Jump to a turning point with the advantage curve, the key-moment controls, or K.";
+        this.refs.coachBody.textContent = t("review.starting_point_body");
       }
       if (this.refs.coachBest) this.refs.coachBest.hidden = true;
       this.renderPreviewUI();
@@ -726,6 +749,7 @@ export class ReviewPanel {
     if (!move) return;
 
     const meta = CLASS_META[move.classification] || { label: "Move", symbol: "•" };
+    const labelText = tierLabel(move.classification) || meta.label;
     coach.classList.add(`review-class-${move.classification || "unknown"}`);
     if (this.refs.coachNumber) {
       this.refs.coachNumber.textContent = `${move.move_number}${move.color === "white" ? "." : "…"}`;
@@ -735,28 +759,31 @@ export class ReviewPanel {
     }
     if (this.refs.coachPill) {
       this.refs.coachPill.hidden = false;
-      this.refs.coachPill.textContent = meta.label;
+      this.refs.coachPill.textContent = labelText;
       this.refs.coachPill.className = `coach-pill review-class-${move.classification || "unknown"}`;
     }
     if (this.refs.coachForced) this.refs.coachForced.hidden = !move.is_forced;
     if (this.refs.coachAccuracy) {
       this.refs.coachAccuracy.textContent = move.is_book
-        ? "Book move"
+        ? t("review.coach_book_label")
         : move.accuracy === null || move.accuracy === undefined
           ? "—"
-          : `${Math.round(Number(move.accuracy))}% accuracy`;
+          : t("review.accuracy_pct", { acc: Math.round(Number(move.accuracy)) });
     }
     if (this.refs.coachEval) this.refs.coachEval.textContent = evalTransition(move);
     if (this.refs.coachBody) {
       this.refs.coachBody.textContent =
-        move.explanation ||
-        (move.is_book ? "A known book move." : "No explanation was recorded for this move.");
+        translateCoachExplanation(move.explanation) ||
+        (move.is_book ? t("review.coach_book_fallback") : t("review.coach_no_explanation"));
     }
     if (this.refs.coachBest) {
       const best = move.best_move;
       if (best && !best.is_played && !move.is_book) {
         this.refs.coachBest.hidden = false;
-        this.refs.coachBest.textContent = `Best was ${best.san} (${formatEval(best.score_cp, best.mate)}).`;
+        this.refs.coachBest.textContent = t("review.best_was", {
+          san: best.san,
+          eval: formatEval(best.score_cp, best.mate),
+        });
       } else {
         this.refs.coachBest.hidden = true;
       }
@@ -791,7 +818,9 @@ export class ReviewPanel {
       this.refs.pvBanner.hidden = false;
       this.refs.pvBanner.textContent = state.banner;
     }
-    if (this.refs.pvProgress) this.refs.pvProgress.textContent = `${state.index} of ${state.total}`;
+    if (this.refs.pvProgress) {
+      this.refs.pvProgress.textContent = t("review.pv_step_of", { index: state.index, total: state.total });
+    }
     const prev = this.refs.pvControls?.querySelector('[data-pv="prev"]');
     const next = this.refs.pvControls?.querySelector('[data-pv="next"]');
     if (prev) prev.disabled = state.index <= 0;
@@ -829,7 +858,7 @@ export class ReviewPanel {
             move_number: move.move_number,
           }
         : null,
-      banner: `Previewing Engine Line (Move ${Math.max(1, index)} of ${total}) — Click 'Back to Game' to exit`,
+      banner: t("review.preview_banner", { index: Math.max(1, index), total }),
     };
   }
 
@@ -1137,28 +1166,26 @@ export class ReviewPanel {
 
     const move = retry.move;
     const best = move.best_move;
-    const label = CLASS_META[move.classification]?.label || move.label || "Mistake";
-    const side = move.color === "black" ? "Black" : "White";
-    const attemptSan = retry.attempt?.san || "That move";
+    const label = tierLabel(move.classification) || move.label || t("class.mistake");
+    const side = translateColor(move.color === "black" ? "black" : "white");
+    const attemptSan = retry.attempt?.san || "—";
     let prompt = "";
     let feedback = "";
 
     if (retry.phase === "correct") {
-      prompt = `Brilliant find! ${best?.san || "The engine move"} was the engine's best move.`;
-      feedback = "Correct! Continue the review to keep the story moving.";
+      prompt = t("review.retry_correct_prompt", { san: best?.san || "—" });
+      feedback = t("review.retry_correct_feedback");
     } else if (retry.phase === "alternative") {
-      prompt = `Good move! ${attemptSan} also keeps the advantage. The engine's top choice was ${best?.san}.`;
-      feedback = "This line is nearly as strong as the engine's first choice.";
+      prompt = t("review.retry_alt_prompt", { san: attemptSan, best: best?.san || "—" });
+      feedback = t("review.retry_alt_feedback");
     } else if (retry.phase === "wrong") {
-      prompt = `Not quite — ${attemptSan} doesn't solve the position. Try another move or click 'Hint'!`;
+      prompt = t("review.retry_wrong_prompt", { san: attemptSan });
     } else if (retry.phase === "solution") {
-      prompt = `Solution: ${best?.san}. Continue review when you're ready.`;
-      feedback = "The engine's best move has been played on the board.";
+      prompt = t("review.retry_solution_prompt", { san: best?.san || "—" });
+      feedback = t("review.retry_solution_feedback");
     } else {
-      prompt = `You played ${move.san} (${label}) — Find a better move for ${side}!`;
-      feedback = retry.hint
-        ? `Hint: the piece on ${best?.from} is the one to move.`
-        : "";
+      prompt = t("review.retry_ask_prompt", { san: move.san, tier: label, color: side });
+      feedback = retry.hint ? t("review.retry_hint_text", { square: best?.from || "" }) : "";
     }
 
     refs.retryPanel.classList.toggle(
@@ -1243,24 +1270,27 @@ export class ReviewPanel {
 
     for (const color of ["white", "black"]) {
       const player = summary[color] || {};
-      const name =
+      const rawName =
         reportPlayers[color] ||
         gamePlayers[color]?.name ||
         (color === "white" ? "White" : "Black");
+      const displayName =
+        rawName === "White" || rawName === "Black" ? translateColor(color) : rawName;
+      const isEngine = Boolean(gamePlayers[color]?.is_engine);
       const accuracy = player.accuracy === null || player.accuracy === undefined ? "—" : percent(player.accuracy);
 
       const card = el("article", `review-player review-player-${color}`);
       if (leader === color) card.classList.add("is-leader");
 
       const head = el("div", "review-player-head");
-      const avatar = el("span", "review-avatar", initials(name, color));
+      const avatar = el("span", "review-avatar", playerAvatarText(rawName, color, isEngine));
       const identity = el("div", "review-player-id");
       identity.append(
-        el("strong", null, name),
+        el("strong", null, displayName),
         el(
           "span",
           null,
-          `${color === "white" ? "White" : "Black"} · ${player.moves || 0} moves`,
+          `${translateColor(color)} · ${player.moves || 0} ${t("review.moves_word")}`,
         ),
       );
       const elo = el(
@@ -1272,15 +1302,15 @@ export class ReviewPanel {
 
       const accuracyRow = el("div", "review-accuracy-row");
       accuracyRow.append(
-        el("span", "review-accuracy-label", "Accuracy"),
+        el("span", "review-accuracy-label", t("review.accuracy")),
         el("strong", "review-accuracy-value", accuracy),
       );
 
       const stats = el("div", "review-player-stats");
       for (const [label, value] of [
-        ["ACPL", player.acpl === null || player.acpl === undefined ? "—" : number(player.acpl, 1)],
-        ["Graded", String(player.graded_moves ?? 0)],
-        ["Best", String(player.counts?.best ?? 0)],
+        [t("review.acpl_short"), player.acpl === null || player.acpl === undefined ? "—" : number(player.acpl, 1)],
+        [t("review.graded_short"), String(player.graded_moves ?? 0)],
+        [t("review.best_short"), String(player.counts?.best ?? 0)],
       ]) {
         const cell = el("span");
         cell.append(el("span", null, label), el("b", null, value));
@@ -1288,17 +1318,13 @@ export class ReviewPanel {
       }
 
       const phases = el("div", "review-phases");
-      for (const [key, label] of [
-        ["opening", "Opening"],
-        ["middlegame", "Middlegame"],
-        ["endgame", "Endgame"],
-      ]) {
+      for (const key of ["opening", "middlegame", "endgame"]) {
         const phase = player.phases?.[key] || {};
         const phaseMoves = Number(phase.moves || 0);
         const phaseAccuracy = phaseMoves > 0 ? percent(phase.accuracy) : "—";
         const row = el("div", "review-phase");
         const copy = el("span", "review-phase-copy");
-        copy.append(el("span", null, label), el("b", null, phaseAccuracy));
+        copy.append(el("span", null, translatePhase(key)), el("b", null, phaseAccuracy));
         const bar = el("span", "review-phase-bar");
         const fill = el("i");
         fill.style.width = `${phaseMoves > 0 ? Math.max(0, Math.min(100, Number(phase.accuracy) || 0)) : 0}%`;
@@ -1326,22 +1352,20 @@ export class ReviewPanel {
         const text = (payload && payload.pgn) || this.game?.fen || "";
         const copied = await copyText(text);
         toast({
-          title: copied ? "PGN copied" : "Copy unavailable",
-          description: copied
-            ? "Desktop mode has no share URLs; the game is on your clipboard."
-            : "Export the PGN from the Import tab instead.",
+          title: copied ? t("import.pgn_copied") : t("import.copy_unavailable"),
+          description: copied ? t("review.share_desktop_ok") : t("review.share_desktop_fail"),
           kind: copied ? "success" : "warning",
         });
       } catch (error) {
-        toast({ title: "Could not copy the game", description: errorMessage(error), kind: "error" });
+        toast({ title: t("import.copy_unavailable"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
       }
       return;
     }
     const url = shareGameUrl(gameId);
     const copied = await copyText(url);
     toast({
-      title: copied ? "Share link copied" : "Copy unavailable",
-      description: copied ? url : "Select the address bar and add the game id manually.",
+      title: copied ? t("review.share_title") : t("import.copy_unavailable"),
+      description: copied ? url : t("review.share_copy"),
       kind: copied ? "success" : "warning",
     });
   }
@@ -1364,9 +1388,9 @@ export class ReviewPanel {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 5000);
-      toast({ title: "Review card exported", description: filename, kind: "success" });
+      toast({ title: t("review.exported_title"), description: t("review.exported_copy", { filename }), kind: "success" });
     } catch (error) {
-      toast({ title: "Could not export the card", description: errorMessage(error), kind: "error" });
+      toast({ title: t("review.failed_title"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
     } finally {
       if (button) button.disabled = false;
     }
@@ -1459,6 +1483,7 @@ export class ReviewPanel {
         cardPlayers[box.color] ||
         gamePlayers[box.color]?.name ||
         (box.color === "white" ? "White" : "Black");
+      const isEngine = Boolean(gamePlayers[box.color]?.is_engine);
       round(box.x, 196, 518, 200, 14, "rgba(255, 255, 255, 0.025)", "rgba(255, 255, 255, 0.07)");
       round(
         box.x + 24,
@@ -1469,7 +1494,15 @@ export class ReviewPanel {
         box.color === "white" ? "#e8edf1" : "#141b22",
         "rgba(255, 255, 255, 0.14)",
       );
-      write(initials(name, box.color), box.x + 45, 247, 16, 700, box.color === "white" ? "#0a0f13" : "#e8edf1", "center");
+      write(
+        playerAvatarText(name, box.color, isEngine),
+        box.x + 45,
+        247,
+        16,
+        700,
+        box.color === "white" ? "#0a0f13" : "#e8edf1",
+        "center",
+      );
       write(name, box.x + 80, 240, 19, 600, "#e8edf1");
       write(box.label, box.x + 80, 262, 11, 600, "#5e6b77", "left", mono);
       write("ACCURACY", box.x + 24, 306, 11, 600, "#8d99a5", "left", mono);
@@ -1559,6 +1592,7 @@ export class ReviewPanel {
 
     for (const key of CLASS_ORDER) {
       const meta = CLASS_META[key];
+      const labelText = tierLabel(key) || meta.label;
       const whiteCount = Number(white[key] || 0);
       const blackCount = Number(black[key] || 0);
       const total = whiteCount + blackCount;
@@ -1576,14 +1610,14 @@ export class ReviewPanel {
       whiteButton.disabled = whiteCount === 0;
       whiteButton.setAttribute(
         "aria-label",
-        `${whiteCount} ${meta.label} ${whiteCount === 1 ? "move" : "moves"} for White`,
+        `${whiteCount} ${labelText} · ${translateColor("white")}`,
       );
 
       const tier = el("span", "matrix-tier");
       const icon = el("span", "matrix-icon");
       if (key === "book") icon.append(bookGlyph());
       else icon.textContent = meta.symbol;
-      tier.append(icon, el("span", "matrix-label", meta.label));
+      tier.append(icon, el("span", "matrix-label", labelText));
 
       const blackButton = el("button", "matrix-count matrix-count-black", String(blackCount));
       blackButton.type = "button";
@@ -1592,7 +1626,7 @@ export class ReviewPanel {
       blackButton.disabled = blackCount === 0;
       blackButton.setAttribute(
         "aria-label",
-        `${blackCount} ${meta.label} ${blackCount === 1 ? "move" : "moves"} for Black`,
+        `${blackCount} ${labelText} · ${translateColor("black")}`,
       );
 
       row.append(whiteButton, tier, blackButton);
@@ -1615,8 +1649,8 @@ export class ReviewPanel {
     const total = color ? Number(counts[color]?.[tier] || 0) : Number(counts.white[tier] || 0) + Number(counts.black[tier] || 0);
     if (!total) {
       toast({
-        title: `No ${CLASS_META[tier]?.label || tier} moves`,
-        description: color ? `There are none for ${color}.` : "No move in this game earned that tier.",
+        title: t("review.no_tier_moves", { tier: tierLabel(tier) }),
+        description: color ? t("review.no_tier_color", { color: translateColor(color) }) : t("review.no_tier_none"),
         kind: "info",
         duration: 2600,
       });
@@ -1644,8 +1678,12 @@ export class ReviewPanel {
       (move) => move.classification === filter.tier && (!filter.color || move.color === filter.color),
     ).length;
     if (this.refs.filterLabel) {
-      const color = filter.color ? ` · ${filter.color}` : "";
-      this.refs.filterLabel.textContent = `Filtering ${CLASS_META[filter.tier]?.label || filter.tier}${color} (${count})`;
+      const color = filter.color ? ` · ${translateColor(filter.color)}` : "";
+      this.refs.filterLabel.textContent = t("review.filtering", {
+        tier: tierLabel(filter.tier),
+        color,
+        count,
+      });
     }
   }
 
@@ -1678,9 +1716,10 @@ export class ReviewPanel {
     }
     if (this.refs.openingMeta) {
       const plies = Number(opening.last_book_ply) || 0;
+      const unit = plies === 1 ? t("review.ply_unit_one") : t("review.ply_unit_other");
       this.refs.openingMeta.textContent = plies
-        ? `Book ends after ${plies} ${plies === 1 ? "ply" : "plies"}`
-        : "No book line matched";
+        ? t("review.book_ends", { count: plies, unit })
+        : t("review.no_book_matched");
     }
   }
 
@@ -1703,11 +1742,12 @@ export class ReviewPanel {
         label: move.label || move.classification || "—",
         symbol: move.symbol || "•",
       };
+      const labelText = tierLabel(move.classification) || meta.label;
       const row = document.createElement("button");
       row.type = "button";
       row.className = `review-move-row review-class-${move.classification || "unknown"}`;
       row.dataset.reviewPly = String(move.ply);
-      row.title = move.explanation || `${meta.label} — ${move.san}`;
+      row.title = translateCoachExplanation(move.explanation) || `${labelText} — ${move.san}`;
       if (move.is_book) row.classList.add("is-book");
       if (move.is_forced) row.classList.add("is-forced");
       if (move.ply === current) row.classList.add("is-current");
@@ -1718,10 +1758,11 @@ export class ReviewPanel {
         move.color === "white" ? `${move.move_number}.` : `${move.move_number}…`,
       );
       const san = el("strong", "review-move-san", move.san || move.uci || "—");
+      const forcedTag = move.is_forced ? ` · ${t("class.forced")}` : "";
       const grade = el(
         "span",
         "review-move-grade",
-        `${meta.symbol} ${meta.label}${move.is_forced ? " · forced" : ""}`,
+        `${meta.symbol} ${labelText}${forcedTag}`,
       );
       const loss = el(
         "span",
@@ -1861,6 +1902,7 @@ export class ReviewPanel {
     }
 
     const meta = CLASS_META[move.classification] || { label: move.label, symbol: move.symbol };
+    const labelText = tierLabel(move.classification) || meta.label;
     return {
       arrows,
       overlay: {
@@ -1868,7 +1910,7 @@ export class ReviewPanel {
           square: move.to,
           classification: move.classification || "best",
           symbol: meta.symbol || move.symbol,
-          label: meta.label || move.label,
+          label: labelText,
           san: move.san,
         },
         tint: { square: move.to, classification: move.classification || "best" },
@@ -1886,8 +1928,8 @@ export class ReviewPanel {
     if (this.busy || this.isRunning()) return;
     if (!this.game?.total_plies) {
       toast({
-        title: "Nothing to review yet",
-        description: "Play or import at least one move first.",
+        title: t("review.nothing_review"),
+        description: t("review.nothing_review_copy"),
         kind: "warning",
       });
       return;
@@ -1909,20 +1951,19 @@ export class ReviewPanel {
       this.refs.dashboard?.closest(".tab-panel")?.scrollTo({ top: 0, behavior: "auto" });
       this.onSceneChange();
       toast({
-        title: "Review started",
-        description: `${
-          this.preset.charAt(0).toUpperCase() + this.preset.slice(1)
-        } preset · depths ${PRESET_DEPTH[this.preset]} → ${Math.min(
-          PRESET_DEPTH[this.preset] + 2,
-          18,
-        )}.`,
+        title: t("review.review_started"),
+        description: t("review.review_started_copy", {
+          preset: t(`review.preset_${this.preset}`),
+          base: PRESET_DEPTH[this.preset],
+          confirm: Math.min(PRESET_DEPTH[this.preset] + 2, 18),
+        }),
         kind: "success",
         duration: 3600,
       });
     } catch (error) {
       toast({
-        title: "Could not start the review",
-        description: errorMessage(error),
+        title: t("review.start_error"),
+        description: translateErrorMessage(errorMessage(error)),
         kind: "error",
         duration: 6500,
       });

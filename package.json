@@ -14,7 +14,8 @@
   "devDependencies": {
     "chess.js": "1.4.0",
     "chessground": "9.2.1",
-    "stockfish": "^19.0.1"
+    "stockfish": "^19.0.1",
+    "vazirmatn": "^33.0.3"
   },
   "main": "index.js",
   "directories": {
