@@ -14,10 +14,11 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 APP_NAME = "ChessMaster"
@@ -29,6 +30,8 @@ ENTRY_PATH = ROOT / "build" / "pyinstaller_entry.py"
 ZIP_PATH = DIST_ROOT / f"{APP_NAME}-v{VERSION}-win64-portable.zip"
 
 WEB_DIR = ROOT / "src" / "chess_master" / "web"
+LOGO_SVG = WEB_DIR / "assets" / "logo.svg"
+ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 VENDOR_STOCKFISH = WEB_DIR / "assets" / "vendor" / "stockfish"
 OPENINGS_TSV = ROOT / "src" / "chess_master" / "analysis" / "openings_data.tsv"
 LOCAL_STOCKFISH = ROOT / "bin" / "stockfish"
@@ -39,39 +42,77 @@ def _run(command: list[str]) -> None:
     subprocess.run(command, cwd=ROOT, check=True)
 
 
-def generate_icon(path: Path = ICON_PATH) -> Path:
-    """Draw a dark/jade knight and save a multi-resolution Windows icon."""
+def _find_browser() -> str | None:
+    for name in ("msedge", "chrome", "chromium"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for base in (os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES")):
+        if not base:
+            continue
+        for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+            candidate = Path(base) / relative
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
+
+def _render_logo(size: int = 1024) -> Image.Image | None:
+    """Screenshot logo.svg through headless Edge/Chrome so gradients match exactly."""
+    browser = _find_browser()
+    if browser is None:
+        return None
+    with tempfile.TemporaryDirectory(prefix="chessmaster-icon-") as tmp:
+        html = Path(tmp) / "logo.html"
+        png = Path(tmp) / "logo.png"
+        html.write_text(
+            "<!doctype html><meta charset=utf-8><style>"
+            "html,body{margin:0;padding:0;background:transparent;overflow:hidden}"
+            f"svg{{display:block;width:{size}px;height:{size}px}}"
+            f"</style>{LOGO_SVG.read_text(encoding='utf-8')}",
+            encoding="utf-8",
+        )
+        subprocess.run(
+            [
+                browser,
+                "--headless=new",
+                "--disable-gpu",
+                "--hide-scrollbars",
+                "--force-device-scale-factor=1",
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--default-background-color=00000000",
+                f"--user-data-dir={Path(tmp) / 'profile'}",
+                f"--window-size={size},{size}",
+                f"--screenshot={png}",
+                html.as_uri(),
+            ],
+            check=False,
+            capture_output=True,
+            timeout=90,
+        )
+        if not png.is_file():
+            return None
+        with Image.open(png) as shot:
+            return shot.convert("RGBA").copy()
+
+
+def generate_icon(path: Path = ICON_PATH) -> Path:
+    """Sync the Windows icon from logo.svg, never replacing a newer icon with a stale drawing."""
+    if path.is_file() and path.stat().st_mtime >= LOGO_SVG.stat().st_mtime:
+        print(f"Icon is up to date: {path}")
+        return path
+    image = _render_logo()
+    if image is None:
+        if path.is_file():
+            print(f"warning: no headless browser found; keeping existing {path}")
+            return path
+        raise SystemExit(
+            "Cannot render logo.svg: no headless Edge/Chrome found and assets/icon.ico is missing."
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
-    scale = 4
-    size = 256 * scale
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle(
-        (6 * scale, 6 * scale, size - 6 * scale, size - 6 * scale),
-        radius=52 * scale,
-        fill="#0B0E12",
-        outline="#1F6F5C",
-        width=6 * scale,
-    )
-    knight = [
-        (78, 196), (178, 196), (170, 158), (152, 128), (166, 104), (156, 82),
-        (166, 62), (144, 48), (120, 52), (96, 72), (78, 98), (86, 120),
-        (104, 124), (124, 108), (116, 132), (96, 150), (82, 172),
-    ]
-    draw.polygon([(x * scale, y * scale) for x, y in knight], fill="#3FE0B0")
-    draw.ellipse((126 * scale, 70 * scale, 136 * scale, 80 * scale), fill="#0B0E12")
-    draw.rounded_rectangle(
-        (60 * scale, 198 * scale, 196 * scale, 216 * scale),
-        radius=8 * scale,
-        fill="#1F6F5C",
-    )
-    image = image.resize((256, 256), Image.LANCZOS)
-    image.save(
-        path,
-        format="ICO",
-        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
-    )
+    image.save(path, format="ICO", sizes=ICON_SIZES)
+    print(f"Wrote {path} from {LOGO_SVG.name}")
     return path
 
 
