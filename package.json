@@ -1,9 +1,9 @@
 {
-  "name": "chess-master-ui",
+  "name": "arychess-ui",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Build tooling for the Chess Master web UI (Chessground + chess.js + Stockfish WASM).",
+  "description": "Build tooling for the AryChess web UI (Chessground + chess.js + Stockfish WASM).",
   "scripts": {
     "vendor": "node scripts/sync_vendor.mjs",
     "css": "node scripts/build_css.mjs",

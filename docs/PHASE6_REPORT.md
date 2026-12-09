@@ -1,4 +1,4 @@
-# Chess Master — Phase 6 Engineering Report
+# AryChess — Phase 6 Engineering Report
 
 **Release:** v1.0.0  
 **Phase:** 6 — Retry Mistake and the local Game History dashboard  
@@ -29,7 +29,7 @@ for compatibility, while `feature_phase` reports `6` and `schema_version` stays
 at `4`.
 
 Verification: **217 pytest tests pass**, `npm run build` succeeds,
-`python -m chess_master --smoke-test` opens and closes the hidden window, and the
+`python -m arychess --smoke-test` opens and closes the hidden window, and the
 headless browser QA finished with `PHASE6_QA_OK` across retry, 3+2 clocks,
 archive actions, search, PGN export, delete and reset.
 
@@ -267,7 +267,7 @@ Commands run from the repository root:
 ```powershell
 npm run build
 .\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m chess_master --smoke-test
+.\.venv\Scripts\python.exe -m arychess --smoke-test
 node C:\Users\Aa\AppData\Local\Temp\opencode\qa-pw\phase6-qa.mjs
 ```
 

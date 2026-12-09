@@ -22,6 +22,6 @@ def read_fixture():
 def isolated_default_archive(tmp_path, monkeypatch):
     """Keep auto-saved test games out of the user's real state/ archive."""
 
-    from chess_master.storage import db as store_db
+    from arychess.storage import db as store_db
 
-    monkeypatch.setattr(store_db, "DEFAULT_DB_PATH", tmp_path / "chess_master.db")
+    monkeypatch.setattr(store_db, "DEFAULT_DB_PATH", tmp_path / "arychess.db")

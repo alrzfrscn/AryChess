@@ -5,9 +5,9 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.engine.fen import validate_fen
-from chess_master.models.drills import DRILLS, get_drill
+from arychess.bridge.api import AryChessApi
+from arychess.engine.fen import validate_fen
+from arychess.models.drills import DRILLS, get_drill
 
 REQUIRED_KEYS = {
     "id",
@@ -50,11 +50,11 @@ def test_catalog_has_eight_unique_drills() -> None:
 
 
 @pytest.fixture
-def api() -> ChessMasterApi:
-    return ChessMasterApi()
+def api() -> AryChessApi:
+    return AryChessApi()
 
 
-def test_get_drills_lists_the_catalog(api: ChessMasterApi) -> None:
+def test_get_drills_lists_the_catalog(api: AryChessApi) -> None:
     data = assert_ok(api.get_drills())
     assert data["count"] == 8
     assert [drill["id"] for drill in data["drills"]] == [drill["id"] for drill in DRILLS]
@@ -62,7 +62,7 @@ def test_get_drills_lists_the_catalog(api: ChessMasterApi) -> None:
 
 @pytest.mark.parametrize("drill", DRILLS, ids=[drill["id"] for drill in DRILLS])
 def test_start_drill_starts_stockfish_from_the_drill(
-    api: ChessMasterApi, drill: dict
+    api: AryChessApi, drill: dict
 ) -> None:
     state = assert_ok(api.start_drill(drill["id"]))
 
@@ -80,7 +80,7 @@ def test_start_drill_starts_stockfish_from_the_drill(
     assert state["status"]["state"] == "in_progress"
 
 
-def test_start_drill_can_run_as_pass_and_play(api: ChessMasterApi) -> None:
+def test_start_drill_can_run_as_pass_and_play(api: AryChessApi) -> None:
     state = assert_ok(api.start_drill("lucena", {"mode": "pass_play"}))
     assert state["mode"] == "pass_play"
     assert state["start_fen"] == get_drill("lucena")["fen"]
@@ -88,7 +88,7 @@ def test_start_drill_can_run_as_pass_and_play(api: ChessMasterApi) -> None:
     assert state["players"]["black"]["is_engine"] is False
 
 
-def test_start_drill_rejects_unknown_ids(api: ChessMasterApi) -> None:
+def test_start_drill_rejects_unknown_ids(api: AryChessApi) -> None:
     response = api.start_drill("no-such-drill")
     assert response["ok"] is False
     assert response["error"]["code"] == "invalid_input"

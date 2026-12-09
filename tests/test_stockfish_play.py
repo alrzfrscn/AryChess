@@ -7,9 +7,9 @@ import time
 import chess
 import pytest
 
-from chess_master.analysis.winprob import MATE_CP
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.engine.stockfish import discover_engine
+from arychess.analysis.winprob import MATE_CP
+from arychess.bridge.api import AryChessApi
+from arychess.engine.stockfish import discover_engine
 
 
 pytestmark = pytest.mark.engine
@@ -24,7 +24,7 @@ def require_engine() -> None:
 
 @pytest.fixture()
 def api():
-    instance = ChessMasterApi()
+    instance = AryChessApi()
     try:
         yield instance
     finally:
@@ -36,7 +36,7 @@ def data(response: dict) -> dict:
     return response["data"]
 
 
-def wait_for_poll(api: ChessMasterApi, predicate, timeout: float = 20.0) -> dict:
+def wait_for_poll(api: AryChessApi, predicate, timeout: float = 20.0) -> dict:
     deadline = time.monotonic() + timeout
     last = None
     while time.monotonic() < deadline:
@@ -47,7 +47,7 @@ def wait_for_poll(api: ChessMasterApi, predicate, timeout: float = 20.0) -> dict
     raise AssertionError(f"poll timed out; last state: {last}")
 
 
-def test_human_white_gets_a_bot_reply(api: ChessMasterApi) -> None:
+def test_human_white_gets_a_bot_reply(api: AryChessApi) -> None:
     state = data(api.new_game("stockfish", {"player_color": "white", "bot_elo": 800, "white_name": "Ada"}))
     assert state["engine"]["available"] is True
     assert state["orientation"] == "white"
@@ -74,7 +74,7 @@ def test_human_white_gets_a_bot_reply(api: ChessMasterApi) -> None:
     assert chess.Move.from_uci(result["moved"]) in board.legal_moves
 
 
-def test_player_as_black_receives_the_opening_move(api: ChessMasterApi) -> None:
+def test_player_as_black_receives_the_opening_move(api: AryChessApi) -> None:
     state = data(api.new_game("stockfish", {"player_color": "black", "bot_elo": 1000}))
     assert state["orientation"] == "black"
     assert state["engine"]["bot_color"] == "white"
@@ -96,7 +96,7 @@ def test_player_as_black_receives_the_opening_move(api: ChessMasterApi) -> None:
     assert result["state"]["last_move"]["color"] == "white"
 
 
-def test_navigation_discards_a_stale_bot_move(api: ChessMasterApi) -> None:
+def test_navigation_discards_a_stale_bot_move(api: AryChessApi) -> None:
     data(api.new_game("stockfish", {"player_color": "white", "bot_elo": 3000}))
     data(api.make_move("e4"))
 
@@ -123,7 +123,7 @@ def test_navigation_discards_a_stale_bot_move(api: ChessMasterApi) -> None:
     assert result["state"]["last_move"]["color"] == "black"
 
 
-def test_live_eval_is_white_pov_cached_and_tagged(api: ChessMasterApi) -> None:
+def test_live_eval_is_white_pov_cached_and_tagged(api: AryChessApi) -> None:
     data(api.set_analysis_options({"enabled": True, "arrows": True, "depth": 10, "multipv": 3}))
     data(api.new_game("pass_play", {"white_name": "Eval", "black_name": "Test"}))
     data(api.make_move("e4"))
@@ -162,7 +162,7 @@ def test_live_eval_is_white_pov_cached_and_tagged(api: ChessMasterApi) -> None:
     assert polled["state"]["evaluation"]["updated_at"] != before
 
 
-def test_import_mode_supports_eval_and_arrow(api: ChessMasterApi) -> None:
+def test_import_mode_supports_eval_and_arrow(api: AryChessApi) -> None:
     data(api.set_analysis_options({"enabled": True, "arrows": True, "depth": 8, "multipv": 3}))
     state = data(api.load_fen("8/8/8/3k4/8/3K4/8/7R w - - 0 1"))
     assert state["mode"] == "import"
@@ -181,7 +181,7 @@ def test_import_mode_supports_eval_and_arrow(api: ChessMasterApi) -> None:
     assert evaluation["token"]["fen"] == state["fen"]
 
 
-def test_analysis_toggles_are_reflected_and_clear_hints(api: ChessMasterApi) -> None:
+def test_analysis_toggles_are_reflected_and_clear_hints(api: AryChessApi) -> None:
     data(api.set_analysis_options({"enabled": True, "arrows": True, "depth": 8, "multipv": 1}))
     data(api.new_game("pass_play"))
     result = wait_for_poll(api, lambda payload: payload["evaluation"]["updated_at"] is not None)
@@ -199,7 +199,7 @@ def test_analysis_toggles_are_reflected_and_clear_hints(api: ChessMasterApi) -> 
 
 def test_missing_engine_is_graceful_and_configurable(tmp_path) -> None:
     missing = tmp_path / "stockfish-not-here.exe"
-    api = ChessMasterApi(engine_path=str(missing))
+    api = AryChessApi(engine_path=str(missing))
     try:
         state = data(api.new_game("stockfish", {"player_color": "white", "bot_elo": 1200}))
         assert state["engine"]["available"] is False
@@ -223,7 +223,7 @@ def test_missing_engine_is_graceful_and_configurable(tmp_path) -> None:
         api._shutdown()
 
 
-def test_engine_status_reports_cache_and_worker(api: ChessMasterApi) -> None:
+def test_engine_status_reports_cache_and_worker(api: AryChessApi) -> None:
     data(api.set_analysis_options({"enabled": True, "arrows": False, "depth": 8}))
     wait_for_poll(api, lambda payload: payload["evaluation"]["updated_at"] is not None)
     status = data(api.get_engine_status())
@@ -238,7 +238,7 @@ ROOK_FEN = "8/8/8/4k3/8/8/8/4K2R w - - 0 1"
 ROOK_FEN_BLACK_TO_MOVE = "8/8/8/4k3/8/8/8/4K2R b - - 0 1"
 
 
-def test_custom_fen_white_to_move_gets_a_bot_reply(api: ChessMasterApi) -> None:
+def test_custom_fen_white_to_move_gets_a_bot_reply(api: AryChessApi) -> None:
     state = data(
         api.new_game(
             "stockfish",
@@ -257,7 +257,7 @@ def test_custom_fen_white_to_move_gets_a_bot_reply(api: ChessMasterApi) -> None:
     assert chess.Move.from_uci(result["moved"]) in board.legal_moves
 
 
-def test_custom_fen_black_to_move_the_bot_moves_first(api: ChessMasterApi) -> None:
+def test_custom_fen_black_to_move_the_bot_moves_first(api: AryChessApi) -> None:
     state = data(
         api.new_game(
             "stockfish",

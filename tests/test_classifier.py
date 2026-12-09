@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import chess
 
-from chess_master.analysis.classifier import (
+from arychess.analysis.classifier import (
     CLASSIFICATION_LABELS,
     CLASSIFICATION_ORDER,
     CLASSIFICATION_SYMBOLS,

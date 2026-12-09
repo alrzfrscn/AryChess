@@ -1,4 +1,4 @@
-"""Self-contained public-web load & smoke verification script for Chess Master."""
+"""Self-contained public-web load & smoke verification script for AryChess."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ if str(SRC_DIR) not in sys.path:
 from starlette.responses import JSONResponse  # noqa: E402
 from starlette.routing import Route  # noqa: E402
 
-from chess_master.bridge.asgi_app import create_asgi_app  # noqa: E402
+from arychess.bridge.asgi_app import create_asgi_app  # noqa: E402
 
 
 def _process_rss_mb() -> float:
@@ -409,7 +409,7 @@ def _run_child_server(db_path: Path) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Chess Master public-web verification")
+    parser = argparse.ArgumentParser(description="AryChess public-web verification")
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--db-path", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -421,7 +421,7 @@ def main() -> int:
 
     t_start = time.perf_counter()
     with tempfile.TemporaryDirectory(
-        prefix="chess-master-verify-", ignore_cleanup_errors=True
+        prefix="arychess-verify-", ignore_cleanup_errors=True
     ) as tmpdir:
         tmp_db = Path(tmpdir) / "verify.db"
         proc = subprocess.Popen(
@@ -471,7 +471,7 @@ def main() -> int:
     p50_ms = _percentile(latencies_ms, 50)
     p95_ms = _percentile(latencies_ms, 95)
 
-    print("=== Chess Master Public-Web Verification ===")
+    print("=== AryChess Public-Web Verification ===")
     for label, status in results:
         print(f"[{status}] {label}")
     print(f"Total HTTP requests: {len(latencies_ms)}")

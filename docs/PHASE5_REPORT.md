@@ -1,4 +1,4 @@
-# Chess Master — Phase 5 Engineering Report
+# AryChess — Phase 5 Engineering Report
 
 **Release:** v1.0.0  
 **Phase:** 5 — Clocks, sound and local game archive  
@@ -29,7 +29,7 @@ language. All changes are additive:
 
 Verification: **215 pytest tests pass**, `npm run build` succeeds, the HTTP
 bridge round-trip passes an end-to-end clock/archive check, and
-`python -m chess_master --smoke-test` starts and closes the hidden window.
+`python -m arychess --smoke-test` starts and closes the hidden window.
 
 ---
 
@@ -110,7 +110,7 @@ flag. Both banners keep their final times, with the flagged side shown at zero.
 
 ### 4.1 Backend clock
 
-New module: `src/chess_master/engine/clock.py`.
+New module: `src/arychess/engine/clock.py`.
 
 - `TIME_CONTROL_PRESETS` holds the seven presets with `initial_ms`,
   `increment_ms`, `label` and `category`.
@@ -188,7 +188,7 @@ frequent and must not rebuild the move list, board or inspector.
 
 ## 5. Sound engine
 
-New module: `src/chess_master/web/assets/js/sound.js`.
+New module: `src/arychess/web/assets/js/sound.js`.
 
 `SoundManager` synthesizes every cue with oscillators, gain envelopes and short
 noise bursts; there are no audio files and no new dependencies.
@@ -215,7 +215,7 @@ Wiring:
 
 Autoplay policy is respected: the audio context is created or resumed on the
 first pointer/key event, and every call is wrapped so audio can never break the
-board. Mute is persisted as `localStorage["chessmaster.sound.muted"]`, toggled
+board. Mute is persisted as `localStorage["arychess.sound.muted"]`, toggled
 by the toolbar button or `M`, and reflected by the volume / volume-off icon and
 the “Sound” / “Muted” label.
 
@@ -229,11 +229,11 @@ the “Sound” / “Muted” label.
 
 ```text
 STATE_ROOT      = <project>/state
-DEFAULT_DB_PATH = <project>/state/chess_master.db
+DEFAULT_DB_PATH = <project>/state/arychess.db
 ```
 
 `state/` is created at import. `.gitignore` excludes `state/*.db*` and WAL/SHM
-side files. `ChessMasterApi(db_path=...)` accepts a path or `:memory:`, which
+side files. `AryChessApi(db_path=...)` accepts a path or `:memory:`, which
 keeps tests and tooling isolated from the user archive. `GameStore` enables
 foreign keys, WAL for file databases, a 5 s timeout and an `RLock` around every
 operation.
@@ -324,13 +324,13 @@ Commands run from the repository root:
 ```powershell
 npm run build
 .\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe -m chess_master --smoke-test
+.\.venv\Scripts\python.exe -m arychess --smoke-test
 ```
 
 - `npm run build`: vendor sync and Tailwind CSS minification succeed.
 - `pytest -q`: `215 passed`.
 - Smoke test: hidden PyWebView window opens and closes cleanly.
-- HTTP bridge check: started `chess_master --serve`, created `3+2` and custom
+- HTTP bridge check: started `arychess --serve`, created `3+2` and custom
   clock games over `/api/*`, confirmed increment, flag fall, auto-save, restore,
   export and the `feature_phase: 5` metadata.
 - Browser QA: verified the grouped picker, both banner clocks, tenths under

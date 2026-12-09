@@ -10,14 +10,14 @@ from pathlib import Path
 import chess.engine
 import pytest
 
-from chess_master import app, paths
-from chess_master.analysis import openings
-from chess_master.engine.stockfish import StockfishManager
+from arychess import app, paths
+from arychess.analysis import openings
+from arychess.engine.stockfish import StockfishManager
 
 
 @pytest.fixture
 def frozen_paths(monkeypatch, tmp_path):
-    """Reload ``chess_master.paths`` as a PyInstaller onedir build."""
+    """Reload ``arychess.paths`` as a PyInstaller onedir build."""
 
     meipass = tmp_path / "meipass"
     meipass.mkdir()
@@ -26,7 +26,7 @@ def frozen_paths(monkeypatch, tmp_path):
 
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "_MEIPASS", str(meipass), raising=False)
-    monkeypatch.setattr(sys, "executable", str(exe_dir / "ChessMaster.exe"))
+    monkeypatch.setattr(sys, "executable", str(exe_dir / "AryChess.exe"))
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
 
     module = importlib.reload(paths)
@@ -41,13 +41,13 @@ def test_frozen_paths_resolve_from_meipass_and_exe_dir(frozen_paths) -> None:
     module, meipass, exe_dir = frozen_paths
 
     assert module.FROZEN is True
-    assert module.ASSET_ROOT == meipass / "chess_master"
-    assert module.WEB_ROOT == meipass / "chess_master" / "web"
+    assert module.ASSET_ROOT == meipass / "arychess"
+    assert module.WEB_ROOT == meipass / "arychess" / "web"
     assert module.APP_DIR == exe_dir
     assert module.BIN_ROOT == exe_dir / "bin"
     assert module.STATE_ROOT == exe_dir / "state"
     assert module.STATE_ROOT.is_dir()
-    assert module.DEFAULT_DB_PATH == exe_dir / "state" / "chess_master.db"
+    assert module.DEFAULT_DB_PATH == exe_dir / "state" / "arychess.db"
 
 
 def test_frozen_paths_fall_back_when_app_dir_is_not_writable(frozen_paths, monkeypatch, tmp_path) -> None:
@@ -57,10 +57,10 @@ def test_frozen_paths_fall_back_when_app_dir_is_not_writable(frozen_paths, monke
     blocker.write_text("")
     unwritable = blocker / "app"
     # Move the executable under a regular file so no folder can be created.
-    monkeypatch.setattr(sys, "executable", str(unwritable / "ChessMaster.exe"))
+    monkeypatch.setattr(sys, "executable", str(unwritable / "AryChess.exe"))
     module = importlib.reload(paths)
 
-    assert module.STATE_ROOT == tmp_path / "localappdata" / "ChessMaster" / "state"
+    assert module.STATE_ROOT == tmp_path / "localappdata" / "AryChess" / "state"
     assert module.STATE_ROOT.is_dir()
     # No bundled bin next to the exe, so the PyInstaller payload is used.
     assert module.BIN_ROOT == meipass / "bin"
@@ -82,7 +82,7 @@ def test_engine_factory_hides_the_console_on_windows(monkeypatch) -> None:
         return object()
 
     monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", staticmethod(fake_popen))
-    monkeypatch.setattr("chess_master.engine.stockfish.os.name", "nt")
+    monkeypatch.setattr("arychess.engine.stockfish.os.name", "nt")
 
     StockfishManager._default_engine_factory(r"C:\bin\stockfish.exe")
 
@@ -111,7 +111,7 @@ def test_serve_reads_host_and_port_from_the_environment(monkeypatch) -> None:
         return 0
 
     monkeypatch.setattr(app, "run_server", fake_run_server)
-    monkeypatch.setenv("CHESS_MASTER_HOST", "0.0.0.0")
+    monkeypatch.setenv("ARYCHESS_HOST", "0.0.0.0")
     monkeypatch.setenv("PORT", "9000")
     assert app.main(["--serve"]) == 0
     assert seen == {"port": 9000, "host": "0.0.0.0"}

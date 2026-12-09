@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import time
 
-from chess_master.analysis.review import line_signature
-from chess_master.engine.coordinator import EngineCoordinator, bot_move_delay
-from chess_master.engine.game import GameSession
+from arychess.analysis.review import line_signature
+from arychess.engine.coordinator import EngineCoordinator, bot_move_delay
+from arychess.engine.game import GameSession
 
 
 class FakeWorker:
@@ -147,7 +147,7 @@ def test_bind_cancels_active_review_when_switching_games() -> None:
 
 
 def test_second_coordinator_does_not_clobber_worker_routing() -> None:
-    from chess_master.engine.stockfish import StockfishManager
+    from arychess.engine.stockfish import StockfishManager
 
     worker = StockfishManager()
     sentinel_calls: list[str] = []

@@ -5,7 +5,7 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.analysis.openings import (
+from arychess.analysis.openings import (
     DEFAULT_DATA_PATH,
     OpeningBook,
     OpeningInfo,

@@ -99,7 +99,7 @@ globalThis.fetch = async (url, init = {}) => {
   };
 };
 
-const { call, connect, subscribeRoom } = await import("../../src/chess_master/web/assets/js/api.js");
+const { call, connect, subscribeRoom } = await import("../../src/arychess/web/assets/js/api.js");
 
 test("connect and call route stateless GETs with 404 fallback to POST", async () => {
   fetchCalls.length = 0;

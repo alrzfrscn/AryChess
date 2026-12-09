@@ -8,7 +8,7 @@ import statistics
 import chess
 import pytest
 
-from chess_master.analysis.metrics import (
+from arychess.analysis.metrics import (
     aggregate_accuracy,
     estimated_elo,
     phase_for_position,
@@ -17,7 +17,7 @@ from chess_master.analysis.metrics import (
     volatility_weights,
     volatility_window_size,
 )
-from chess_master.analysis.winprob import (
+from arychess.analysis.winprob import (
     clamp_review_cp,
     initial_win_probability,
     move_accuracy,

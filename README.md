@@ -1,4 +1,4 @@
-# Chess Master
+# AryChess
 
 A local-first chess desktop studio built with Python, PyWebView, Chessground,
 Stockfish and chess.js. **v1.0.0 completes the four-phase build**: a full
@@ -7,7 +7,7 @@ Pass & Play and Stockfish table, PGN/FEN study tools, and a Chess.com-style
 curve, a coach with a playable engine line, player summaries and a
 ten-tier accuracy matrix.
 
-![Chess Master v1.0.0 Game Review](docs/phase4-review-1440x900.png)
+![AryChess v1.0.0 Game Review](docs/phase4-review-1440x900.png)
 
 ## What ships in v1.0.0
 
@@ -34,7 +34,7 @@ ten-tier accuracy matrix.
 - **Endgame drills.** Curated endgame and tactical positions (`drills.py`) start
   as Stockfish games at the recommended Elo for that exercise.
 - **Local archive.** Every finished game and completed review is stored in
-  SQLite (`state/chess_master.db`, `src/chess_master/storage/db.py`) with
+  SQLite (`state/arychess.db`, `src/arychess/storage/db.py`) with
   per-client ownership, so the history dashboard, stats and share links survive
   a restart.
 
@@ -87,17 +87,17 @@ ten-tier accuracy matrix.
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
-python -m chess_master
+python -m arychess
 ```
 
 If the package has not been installed editable, inject `src` on the path:
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m chess_master
+.\.venv\Scripts\python.exe -m arychess
 ```
 
-`chess-master` is also installed as a console entry point by the editable
+`arychess` is also installed as a console entry point by the editable
 install.
 
 ### Development browser
@@ -106,7 +106,7 @@ The same UI can run with a loopback JSON API:
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m chess_master --serve --port 8765
+.\.venv\Scripts\python.exe -m arychess --serve --port 8765
 ```
 
 Open <http://127.0.0.1:8765/>. The HTTP API is deliberately disabled unless
@@ -125,15 +125,15 @@ python -m pip install -e ".[dev,build]"      # PyInstaller + Pillow
 The script rebuilds the frontend assets (`npm run build`), generates
 `assets/icon.ico`, and runs PyInstaller. The result is:
 
-- `dist\ChessMaster\ChessMaster.exe` — the windowed application.
-- `dist\ChessMaster\bin\stockfish\` — the bundled engine, copied from `bin/`.
-- `dist\ChessMaster\state\chess_master.db` — the writable archive.
-- `dist\ChessMaster-v1.0.0-win64-portable.zip` — the same folder, ready to copy.
+- `dist\AryChess\AryChess.exe` — the windowed application.
+- `dist\AryChess\bin\stockfish\` — the bundled engine, copied from `bin/`.
+- `dist\AryChess\state\arychess.db` — the writable archive.
+- `dist\AryChess-v1.0.0-win64-portable.zip` — the same folder, ready to copy.
 
 Run it, or create a Desktop shortcut:
 
 ```powershell
-.\dist\ChessMaster\ChessMaster.exe
+.\dist\AryChess\AryChess.exe
 powershell -ExecutionPolicy Bypass -File scripts\create_shortcut.ps1
 ```
 
@@ -141,12 +141,12 @@ The build needs the Microsoft Edge WebView2 runtime, which ships with Windows
 10/11. Bundled assets are read from inside the executable's `_internal` folder;
 the engine and the database live next to the `.exe`, so the folder stays
 portable. If that folder is read-only the database falls back to
-`%LOCALAPPDATA%\ChessMaster\state`.
+`%LOCALAPPDATA%\AryChess\state`.
 
 CI check:
 
 ```powershell
-.\dist\ChessMaster\ChessMaster.exe --smoke-test
+.\dist\AryChess\AryChess.exe --smoke-test
 ```
 
 ### Multi-user web server
@@ -162,12 +162,12 @@ The script prints `http://127.0.0.1:8000` and the LAN address
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m chess_master --serve --host 0.0.0.0 --port 8000
+.\.venv\Scripts\python.exe -m arychess --serve --host 0.0.0.0 --port 8000
 ```
 
 `--host` defaults to `127.0.0.1`; any bind address works and
-`CHESS_MASTER_HOST` / `CHESS_MASTER_PORT` (or `PORT`) are read when the flags are
-omitted. Each browser tab gets an isolated `ChessMasterApi` through
+`ARYCHESS_HOST` / `ARYCHESS_PORT` (or `PORT`) are read when the flags are
+omitted. Each browser tab gets an isolated `AryChessApi` through
 `SessionManager`, sharing one SQLite archive and one Stockfish process. Online
 `RoomManager` tables support invites, two seats, spectators and rematch; every
 tab grades and plays with its own Stockfish Lite WASM worker (`wasmEngine.js`)
@@ -195,7 +195,7 @@ npm install
 npm run build          # sync vendor assets + compile Tailwind CSS
 .\.venv\Scripts\python.exe -m pytest -q
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m chess_master --smoke-test
+.\.venv\Scripts\python.exe -m arychess --smoke-test
 ```
 
 `npm run build` is only needed after changing Tailwind source, vendored
@@ -230,8 +230,8 @@ move.
 ## Project layout
 
 ```text
-Chess Master/
-|-- src/chess_master/
+AryChess/
+|-- src/arychess/
 |   |-- app.py                 PyWebView window, web server, smoke test, --host/--engine
 |   |-- paths.py               Source + PyInstaller frozen roots
 |   |-- analysis/
@@ -267,7 +267,7 @@ Chess Master/
 |-- scripts/
 |   |-- sync_vendor.mjs        Reproducible vendor asset sync
 |   |-- build_exe.py           PyInstaller build, icon, Stockfish copy and portable zip
-|   |-- create_shortcut.ps1    Desktop shortcut for dist\ChessMaster\ChessMaster.exe
+|   |-- create_shortcut.ps1    Desktop shortcut for dist\AryChess\AryChess.exe
 |   `-- run_web.ps1            One-click LAN web server on port 8000
 |-- docs/                      Phase 1–4 UI captures and engineering reports
 |-- package.json               Tailwind CLI + vendor build tooling
@@ -458,9 +458,9 @@ review report contract, PV follow-up, chart points and key moments.
 Smoke test:
 
 ```text
-python -m chess_master --smoke-test
-2026-10-22 10:31:15,538 INFO chess_master.bridge.web_server: Serving Chess Master UI at http://127.0.0.1:40550/
-2026-10-22 10:31:15,540 INFO chess_master.app: Smoke-test window created (hidden); closing in 3 seconds.
+python -m arychess --smoke-test
+2026-10-22 10:31:15,538 INFO arychess.bridge.web_server: Serving AryChess UI at http://127.0.0.1:40550/
+2026-10-22 10:31:15,540 INFO arychess.app: Smoke-test window created (hidden); closing in 3 seconds.
 ```
 
 Browser QA used the Opera Game on a loopback server: chart hover and click,
@@ -476,7 +476,7 @@ matrix filtering and row jumps, key moments via buttons and `K` / `Shift+K` /
   tab its own WASM worker instead.
 - One main line per session; PGN variations are read as metadata, not stored as
   a tree.
-- The archive is a local SQLite file (`state/chess_master.db`); the analysis
+- The archive is a local SQLite file (`state/arychess.db`); the analysis
   cache still lives in memory for the lifetime of the API object.
 - Review continuations are capped at 8 plies, and estimated Elo is a heuristic.
 - The HTTP API is for local development and is bound to `127.0.0.1`; it is not
@@ -494,9 +494,9 @@ matrix filtering and row jumps, key moments via buttons and `K` / `Shift+K` /
 ## Third-party components and licensing
 
 Chessground, chess.js, Fira Sans, Fira Code, python-chess and PyWebView are
-distributed with Chess Master. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+distributed with AryChess. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 for versions, license identifiers and the location of the full texts.
 
-The original Chess Master source is declared MIT in `pyproject.toml`. Chessground
+The original AryChess source is declared MIT in `pyproject.toml`. Chessground
 and python-chess are GPL-3.0-or-later; any distributed build that bundles them
 must satisfy those GPL obligations. This notice is not legal advice.

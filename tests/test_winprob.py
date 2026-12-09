@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from chess_master.analysis.winprob import (
+from arychess.analysis.winprob import (
     MATE_CP,
     move_accuracy,
     white_cp_from_mate,

@@ -1,6 +1,6 @@
 /**
- * Zero-dependency CSS build step for Chess Master.
- * Copies and minifies src/chess_master/web/src/styles.css -> assets/css/app.css
+ * Zero-dependency CSS build step for AryChess.
+ * Copies and minifies src/arychess/web/src/styles.css -> assets/css/app.css
  * while preserving strings, data URIs, and calc()/math operator spacing.
  */
 import { watch } from "node:fs";
@@ -9,8 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const inputPath = path.join(root, "src", "chess_master", "web", "src", "styles.css");
-const outputPath = path.join(root, "src", "chess_master", "web", "assets", "css", "app.css");
+const inputPath = path.join(root, "src", "arychess", "web", "src", "styles.css");
+const outputPath = path.join(root, "src", "arychess", "web", "assets", "css", "app.css");
 
 function minifyCss(source) {
   let out = "";

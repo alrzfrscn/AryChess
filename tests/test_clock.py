@@ -6,9 +6,9 @@ import time
 
 import pytest
 
-from chess_master.engine.clock import GameClock, resolve_time_control
-from chess_master.engine.errors import GameOverError, InvalidInputError
-from chess_master.engine.game import GameSession
+from arychess.engine.clock import GameClock, resolve_time_control
+from arychess.engine.errors import GameOverError, InvalidInputError
+from arychess.engine.game import GameSession
 
 
 @pytest.mark.parametrize(

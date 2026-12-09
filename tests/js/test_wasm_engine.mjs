@@ -52,7 +52,7 @@ const {
   pacingDelay,
   parseInfo,
   winProbability,
-} = await import("../../src/chess_master/web/assets/js/wasmEngine.js");
+} = await import("../../src/arychess/web/assets/js/wasmEngine.js");
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const BLACK_TURN_FEN = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1";

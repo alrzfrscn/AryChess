@@ -9,7 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const web = path.join(root, "src", "chess_master", "web");
+const web = path.join(root, "src", "arychess", "web");
 const vendor = path.join(web, "assets", "vendor");
 const pieces = path.join(web, "assets", "pieces");
 const fonts = path.join(web, "assets", "fonts");

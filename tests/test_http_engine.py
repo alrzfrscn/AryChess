@@ -8,10 +8,10 @@ import urllib.request
 
 import pytest
 
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.bridge.web_server import WebAppServer
-from chess_master.engine.stockfish import discover_engine
-from chess_master.paths import WEB_ROOT
+from arychess.bridge.api import AryChessApi
+from arychess.bridge.web_server import WebAppServer
+from arychess.engine.stockfish import discover_engine
+from arychess.paths import WEB_ROOT
 
 
 pytestmark = pytest.mark.engine
@@ -21,7 +21,7 @@ pytestmark = pytest.mark.engine
 def server():
     if not discover_engine().available:
         pytest.skip("Stockfish binary is not installed")
-    api = ChessMasterApi()
+    api = AryChessApi()
     app_server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True)
     app_server.start()
     try:

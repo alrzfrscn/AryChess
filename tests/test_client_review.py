@@ -7,10 +7,10 @@ import urllib.request
 import chess
 import pytest
 
-from chess_master.analysis.review import ReviewRequest, ReviewSearchResult, run_game_review
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.bridge.web_server import WebAppServer
-from chess_master.paths import WEB_ROOT
+from arychess.analysis.review import ReviewRequest, ReviewSearchResult, run_game_review
+from arychess.bridge.api import AryChessApi
+from arychess.bridge.web_server import WebAppServer
+from arychess.paths import WEB_ROOT
 
 
 def assert_ok(response: dict) -> dict:
@@ -56,7 +56,7 @@ def _slim(report: dict) -> list[tuple]:
 
 
 def test_prepare_returns_the_real_work_plan() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     try:
         assert_ok(api.new_game("pass_play"))
         for uci in ("e2e4", "e7e5", "g1f3"):
@@ -75,7 +75,7 @@ def test_prepare_returns_the_real_work_plan() -> None:
 
 
 def test_client_report_matches_the_native_pipeline() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     try:
         assert_ok(api.new_game("pass_play"))
         for uci in ("e2e4", "e7e5", "g1f3", "b8c6"):
@@ -130,7 +130,7 @@ def test_client_report_matches_the_native_pipeline() -> None:
 
 def test_pass_two_confirms_brilliant_and_saves_the_review() -> None:
     start = "6k1/8/6p1/8/8/8/8/3Q2K1 w - - 0 1"
-    api = ChessMasterApi()
+    api = AryChessApi()
     try:
         assert_ok(api.load_fen(start))
         assert_ok(api.make_move("d1h5"))
@@ -169,7 +169,7 @@ def test_pass_two_confirms_brilliant_and_saves_the_review() -> None:
 
 
 def test_complete_rejects_missing_browser_searches() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     try:
         assert_ok(api.new_game("pass_play"))
         assert_ok(api.make_move("e2e4"))
@@ -181,7 +181,7 @@ def test_complete_rejects_missing_browser_searches() -> None:
 
 
 def test_confirm_positions_rejects_missing_browser_searches() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     try:
         assert_ok(api.new_game("pass_play"))
         for uci in ("e2e4", "e7e5"):
@@ -195,7 +195,7 @@ def test_confirm_positions_rejects_missing_browser_searches() -> None:
 
 
 def test_wasm_is_served_with_the_right_mime_type() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     server = WebAppServer(WEB_ROOT, api, port=0)
     server.start()
     try:
@@ -230,7 +230,7 @@ def test_wasm_is_served_with_the_right_mime_type() -> None:
     ],
 )
 def test_client_review_rejects_malformed_or_oversized_payloads(bad_entry: dict) -> None:
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     try:
         assert_ok(api.new_game("pass_play"))
         assert_ok(api.make_move("e2e4"))
@@ -246,7 +246,7 @@ def test_client_review_rejects_malformed_or_oversized_payloads(bad_entry: dict) 
 
 
 def test_client_review_caps_pv_length_at_32() -> None:
-    from chess_master.analysis.review import search_results_from_payload
+    from arychess.analysis.review import search_results_from_payload
 
     request = ReviewRequest(
         game_id="pv-cap",
@@ -269,7 +269,7 @@ def test_client_review_caps_pv_length_at_32() -> None:
 
 
 def test_client_review_rejects_mismatched_expected_signature() -> None:
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     try:
         assert_ok(api.new_game("pass_play"))
         assert_ok(api.make_move("e2e4"))
@@ -305,7 +305,7 @@ def test_partial_confirm_evals_preserves_round_one_and_never_falsifies_round_two
     # position 1 reveals ply 2 (Kf8) as a Great candidate needing position 2,
     # which is intentionally absent from confirm_evals.
     start = "6k1/8/6p1/8/8/8/8/3Q2K1 w - - 0 1"
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     try:
         assert_ok(api.load_fen(start))
         assert_ok(api.make_move("d1h5"))
@@ -392,7 +392,7 @@ def test_partial_confirm_evals_preserves_round_one_when_round_two_triggers_cance
     # eval at position 1 lifts ply 1 (Qh5) into Brilliant in Round 2, which
     # requests missing position 0 and must preserve ply 2's confirmation.
     start = "6k1/8/6p1/8/8/8/8/3Q2K1 w - - 0 1"
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     try:
         assert_ok(api.load_fen(start))
         assert_ok(api.make_move("d1h5"))
@@ -465,7 +465,7 @@ def test_partial_confirm_evals_preserves_round_one_when_round_two_triggers_cance
 
 def test_partial_round_one_confirm_evals_does_not_falsify_move_one() -> None:
     start = "6k1/8/6p1/8/8/8/8/3Q2K1 w - - 0 1"
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     try:
         assert_ok(api.load_fen(start))
         assert_ok(api.make_move("d1h5"))
@@ -527,7 +527,7 @@ def test_client_review_rejects_games_exceeding_400_plies() -> None:
         board.push(chosen)
         node = node.add_variation(chosen)
 
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     try:
         loaded = assert_ok(api.load_pgn(str(game)))
         assert loaded["total_plies"] == 402

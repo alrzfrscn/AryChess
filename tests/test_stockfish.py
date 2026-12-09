@@ -8,8 +8,8 @@ import chess
 import chess.engine
 import pytest
 
-from chess_master.analysis.winprob import MATE_CP
-from chess_master.engine.stockfish import (
+from arychess.analysis.winprob import MATE_CP
+from arychess.engine.stockfish import (
     ELO_PRESETS,
     AnalysisCache,
     EngineToken,

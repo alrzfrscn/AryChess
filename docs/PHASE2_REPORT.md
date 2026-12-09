@@ -1,4 +1,4 @@
-# Chess Master — Phase 2 Engineering Report
+# AryChess — Phase 2 Engineering Report
 
 **Version:** 0.2.0  
 **Phase:** 2 — Play vs Stockfish and live evaluation  
@@ -30,8 +30,8 @@ estimated Elo — remain deliberately out of scope.
 ## 2. Directory tree and module map
 
 ```text
-Chess Master/
-|-- src/chess_master/
+AryChess/
+|-- src/arychess/
 |   |-- __init__.py                 Package version: 0.2.0
 |   |-- __main__.py                 CLI entry point and argument forwarding
 |   |-- app.py                      PyWebView window, --serve, --smoke-test, --engine
@@ -105,7 +105,7 @@ Chess Master/
 ### 3.1 One process, one owner
 
 `StockfishManager` owns a single `chess.engine.SimpleEngine` and a single daemon
-thread named `chess-master-stockfish`. API calls never wait for a search:
+thread named `arychess-stockfish`. API calls never wait for a search:
 
 - `submit_analysis()` and `submit_bot()` only enqueue a job.
 - `engine_poll` drains a completed move or returns the current evaluation.
@@ -172,7 +172,7 @@ It also ensures a search only ever sees the position that its token describes.
   and scheduled analysis so an old arrow cannot survive the change.
 - `StockfishManager.stop()` clears the queue, stops the current analysis, joins
   the owner thread, and quits the process.
-- `ChessMasterApi._shutdown()` stops the coordinator; it is private so HTTP
+- `AryChessApi._shutdown()` stops the coordinator; it is private so HTTP
   clients cannot terminate the desktop process.
 
 ### 3.6 Analysis cache
@@ -593,9 +593,9 @@ Real-engine tests are marked `engine` and use the provisioned
 ### 8.2 Smoke test
 
 ```text
-$ .\.venv\Scripts\python.exe -m chess_master --smoke-test
-2026-10-21 12:39:20 INFO chess_master.bridge.web_server: Serving Chess Master UI at http://127.0.0.1:53057/
-2026-10-21 12:39:20 INFO chess_master.app: Smoke-test window created (hidden); closing in 3 seconds.
+$ .\.venv\Scripts\python.exe -m arychess --smoke-test
+2026-10-21 12:39:20 INFO arychess.bridge.web_server: Serving AryChess UI at http://127.0.0.1:53057/
+2026-10-21 12:39:20 INFO arychess.app: Smoke-test window created (hidden); closing in 3 seconds.
 ```
 
 The smoke path creates the real PyWebView window and HTTP server, then closes

@@ -12,8 +12,8 @@ import {
   t,
   translateClassification,
   translateCoachExplanation,
-} from "../../src/chess_master/web/assets/js/i18n.js";
-import { playerAvatarText } from "../../src/chess_master/web/assets/js/state.js";
+} from "../../src/arychess/web/assets/js/i18n.js";
+import { playerAvatarText } from "../../src/arychess/web/assets/js/state.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -27,7 +27,7 @@ test("EN and FA translation dictionaries have exact key parity", () => {
 });
 
 test("Every data-i18n attribute in index.html exists in both EN and FA dictionaries", () => {
-  const html = readFileSync(path.join(root, "src", "chess_master", "web", "index.html"), "utf8");
+  const html = readFileSync(path.join(root, "src", "arychess", "web", "index.html"), "utf8");
   const matches = html.matchAll(/data-i18n(?:-(?:placeholder|title|aria))?="([^"]+)"/g);
   const missing = [];
   for (const [, key] of matches) {

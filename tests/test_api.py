@@ -7,14 +7,14 @@ import json
 import chess
 import pytest
 
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.engine.game import GameSession
-from chess_master.models.samples import SAMPLES
+from arychess.bridge.api import AryChessApi
+from arychess.engine.game import GameSession
+from arychess.models.samples import SAMPLES
 
 
 @pytest.fixture
-def api() -> ChessMasterApi:
-    return ChessMasterApi()
+def api() -> AryChessApi:
+    return AryChessApi()
 
 
 def assert_ok(response: dict) -> dict:
@@ -32,7 +32,7 @@ def assert_error(response: dict, code: str) -> dict:
     return response["error"]
 
 
-def test_api_info(api: ChessMasterApi) -> None:
+def test_api_info(api: AryChessApi) -> None:
     data = assert_ok(api.get_api_info())
     assert data["phase"] == 4
     assert data["analysis"]["winprob"] == "lichess-logistic"
@@ -71,7 +71,7 @@ def test_api_info(api: ChessMasterApi) -> None:
     assert len(data["elo"]["presets"]) == 7
 
 
-def test_get_game_state_initial(api: ChessMasterApi) -> None:
+def test_get_game_state_initial(api: AryChessApi) -> None:
     state = assert_ok(api.get_game_state())
     assert state["ply"] == 0
     assert state["fen"].startswith("rnbqkbnr/pppppppp")
@@ -80,14 +80,14 @@ def test_get_game_state_initial(api: ChessMasterApi) -> None:
     assert state["review"]["available"] is False
 
 
-def test_review_requires_a_move_and_a_known_preset(api: ChessMasterApi) -> None:
+def test_review_requires_a_move_and_a_known_preset(api: AryChessApi) -> None:
     error = assert_error(api.start_game_review("standard"), "invalid_input")
     assert "at least one move" in error["message"].lower()
     assert_error(api.start_game_review("turbo"), "invalid_input")
     assert_error(api.start_game_review("fast", {"use_book": "yes"}), "invalid_input")
 
 
-def test_idle_review_can_be_read_and_cancelled(api: ChessMasterApi) -> None:
+def test_idle_review_can_be_read_and_cancelled(api: AryChessApi) -> None:
     data = assert_ok(api.get_game_review())
     assert data["review"]["status"] == "idle"
     assert data["report"] is None
@@ -97,7 +97,7 @@ def test_idle_review_can_be_read_and_cancelled(api: ChessMasterApi) -> None:
     assert data["review"]["reason"] == "user"
 
 
-def test_new_game_and_move(api: ChessMasterApi) -> None:
+def test_new_game_and_move(api: AryChessApi) -> None:
     state = assert_ok(api.new_game("pass_play", {"white_name": "A", "black_name": "B"}))
     assert state["players"]["white"]["name"] == "A"
 
@@ -110,7 +110,7 @@ def test_new_game_and_move(api: ChessMasterApi) -> None:
     assert state["branch_available"] is True
 
 
-def test_load_pgn_and_export(api: ChessMasterApi) -> None:
+def test_load_pgn_and_export(api: AryChessApi) -> None:
     pgn = SAMPLES[0]["text"]
     state = assert_ok(api.load_pgn(pgn))
     assert state["source"] == "pgn"
@@ -122,7 +122,7 @@ def test_load_pgn_and_export(api: ChessMasterApi) -> None:
     assert "Rd8#" in exported["pgn"]
 
 
-def test_load_fen_and_promotion_error(api: ChessMasterApi) -> None:
+def test_load_fen_and_promotion_error(api: AryChessApi) -> None:
     state = assert_ok(api.load_fen("k7/4P3/8/8/8/8/8/4K3 w - - 0 1"))
     assert state["source"] == "fen"
     error = assert_error(api.make_move("e7e8"), "promotion_required")
@@ -132,37 +132,37 @@ def test_load_fen_and_promotion_error(api: ChessMasterApi) -> None:
     assert state["moves"][0]["san"] == "e8=Q+"
 
 
-def test_invalid_fen_returns_structured_error(api: ChessMasterApi) -> None:
+def test_invalid_fen_returns_structured_error(api: AryChessApi) -> None:
     error = assert_error(api.load_fen("not a fen"), "invalid_fen")
     assert "six fields" in error["message"].lower()
 
 
-def test_invalid_pgn_returns_structured_error(api: ChessMasterApi) -> None:
+def test_invalid_pgn_returns_structured_error(api: AryChessApi) -> None:
     error = assert_error(api.load_pgn('[Event "x"]\n\n1. e4 e5 2. Bh6 *'), "invalid_pgn")
     assert "illegal" in error["message"].lower()
 
 
-def test_illegal_move_returns_structured_error(api: ChessMasterApi) -> None:
+def test_illegal_move_returns_structured_error(api: AryChessApi) -> None:
     error = assert_error(api.make_move("e5"), "illegal_move")
     assert "legal" in error["message"].lower()
 
 
-def test_invalid_move_type(api: ChessMasterApi) -> None:
+def test_invalid_move_type(api: AryChessApi) -> None:
     assert_error(api.make_move(None), "invalid_input")  # type: ignore[arg-type]
 
 
-def test_invalid_navigation(api: ChessMasterApi) -> None:
+def test_invalid_navigation(api: AryChessApi) -> None:
     assert_error(api.navigate_ply(4), "invalid_ply")
 
 
 def test_get_samples_are_valid() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     data = assert_ok(api.get_samples())
     assert len(data["samples"]) >= 4
     assert {sample["kind"] for sample in data["samples"]} == {"pgn", "fen"}
 
 
-def test_every_response_is_json_serializable(api: ChessMasterApi) -> None:
+def test_every_response_is_json_serializable(api: AryChessApi) -> None:
     responses = [
         api.get_api_info(),
         api.get_game_state(),
@@ -179,7 +179,7 @@ def test_every_response_is_json_serializable(api: ChessMasterApi) -> None:
 
 
 def test_api_session_is_independent_of_direct_sessions() -> None:
-    api = ChessMasterApi()
+    api = AryChessApi()
     direct = GameSession.new_game()
     direct.make_move("e4")
     api_state = assert_ok(api.get_game_state())
@@ -188,7 +188,7 @@ def test_api_session_is_independent_of_direct_sessions() -> None:
 
 
 def test_opening_explorer_follows_the_viewed_ply() -> None:
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
 
     data = assert_ok(api.get_opening_explorer())
     assert data["in_book"] is True
@@ -208,7 +208,7 @@ def test_opening_explorer_follows_the_viewed_ply() -> None:
 
 
 def test_search_openings_api_finds_and_validates() -> None:
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
 
     data = assert_ok(api.search_openings("najdorf"))
     assert data["count"] == len(data["openings"]) > 0
@@ -222,7 +222,7 @@ def test_search_openings_api_finds_and_validates() -> None:
 
 
 def test_archive_round_trips_the_bot_pace() -> None:
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     state = assert_ok(
         api.new_game(
             "stockfish",
@@ -244,7 +244,7 @@ def test_archive_round_trips_the_bot_pace() -> None:
 
 
 def test_opening_explorer_knight_cycle_uses_start_fen() -> None:
-    api = ChessMasterApi(db_path=":memory:")
+    api = AryChessApi(db_path=":memory:")
     for move in ("Nf3", "Nf6", "Ng1", "Ng8"):
         assert_ok(api.make_move(move))
 

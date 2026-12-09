@@ -1,19 +1,19 @@
 services:
-  chess-master:
+  arychess:
     build: .
-    image: chess-master:1.0.0
+    image: arychess:1.0.0
     expose:
       - "8000"
     environment:
-      CHESS_MASTER_PUBLIC: "1"
-      CHESS_MASTER_HOST: "0.0.0.0"
+      ARYCHESS_PUBLIC: "1"
+      ARYCHESS_HOST: "0.0.0.0"
       PORT: "8000"
-      CHESS_MASTER_DB_PATH: /app/state/chess_master.db
-      CHESS_MASTER_MAX_SESSIONS: "${CHESS_MASTER_MAX_SESSIONS:-2000}"
-      CHESS_MASTER_MAX_ROOMS: "${CHESS_MASTER_MAX_ROOMS:-1000}"
-      CHESS_MASTER_IDLE_TTL: "${CHESS_MASTER_IDLE_TTL:-1800}"
-      CHESS_MASTER_MAX_GAMES_PER_CLIENT: "${CHESS_MASTER_MAX_GAMES_PER_CLIENT:-100}"
-      CHESS_MASTER_FORWARDED_ALLOW_IPS: "172.16.0.0/12,10.0.0.0/8,127.0.0.1"
+      ARYCHESS_DB_PATH: /app/state/arychess.db
+      ARYCHESS_MAX_SESSIONS: "${ARYCHESS_MAX_SESSIONS:-2000}"
+      ARYCHESS_MAX_ROOMS: "${ARYCHESS_MAX_ROOMS:-1000}"
+      ARYCHESS_IDLE_TTL: "${ARYCHESS_IDLE_TTL:-1800}"
+      ARYCHESS_MAX_GAMES_PER_CLIENT: "${ARYCHESS_MAX_GAMES_PER_CLIENT:-100}"
+      ARYCHESS_FORWARDED_ALLOW_IPS: "172.16.0.0/12,10.0.0.0/8,127.0.0.1"
     volumes:
       - ./state:/app/state
     networks:
@@ -41,7 +41,7 @@ services:
   caddy:
     image: caddy:2-alpine
     depends_on:
-      chess-master:
+      arychess:
         condition: service_healthy
     ports:
       - "80:80"
@@ -51,7 +51,7 @@ services:
       SITE_DOMAIN: "${SITE_DOMAIN:-localhost}"
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./src/chess_master/web:/srv/web:ro
+      - ./src/arychess/web:/srv/web:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:

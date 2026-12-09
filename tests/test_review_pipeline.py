@@ -5,7 +5,7 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.analysis.review import (
+from arychess.analysis.review import (
     REVIEW_MULTIPV,
     REVIEW_SCHEMA_VERSION,
     ReviewCancelled,
@@ -492,8 +492,8 @@ def test_depth_at_the_cap_skips_confirmation_and_leaves_candidates_unconfirmed()
 
 
 def test_line_win_white_uses_1000cp_ceiling_even_when_1500cp_win_prob_present() -> None:
-    from chess_master.analysis.review import _line_win_white
-    from chess_master.analysis.winprob import review_win_probability
+    from arychess.analysis.review import _line_win_white
+    from arychess.analysis.winprob import review_win_probability
 
     line = {"rank": 1, "uci": "e2e4", "score_cp": 1400, "win_prob_white": 99.4}
     expected = review_win_probability(1000)

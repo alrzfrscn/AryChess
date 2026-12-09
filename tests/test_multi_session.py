@@ -10,11 +10,11 @@ import urllib.request
 
 import pytest
 
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.bridge.sessions import SessionManager, is_valid_session_id
-from chess_master.bridge.web_server import WebAppServer
-from chess_master.engine.stockfish import discover_engine
-from chess_master.paths import WEB_ROOT
+from arychess.bridge.api import AryChessApi
+from arychess.bridge.sessions import SessionManager, is_valid_session_id
+from arychess.bridge.web_server import WebAppServer
+from arychess.engine.stockfish import discover_engine
+from arychess.paths import WEB_ROOT
 
 
 def post(
@@ -107,7 +107,7 @@ def test_session_manager_validates_and_evicts() -> None:
 
 
 def test_http_session_headers_isolate_boards(tmp_path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "web.db")
+    api = AryChessApi(db_path=tmp_path / "web.db")
     server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True)
     server.start()
     try:
@@ -131,7 +131,7 @@ def test_http_session_headers_isolate_boards(tmp_path) -> None:
 
 
 def test_invalid_session_header_is_rejected(tmp_path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "web.db")
+    api = AryChessApi(db_path=tmp_path / "web.db")
     server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True)
     server.start()
     try:
@@ -147,7 +147,7 @@ def test_invalid_session_header_is_rejected(tmp_path) -> None:
 # -- Archive scoping and share links -------------------------------------
 
 
-def _saved_game(api: ChessMasterApi, white: str, first: str) -> str:
+def _saved_game(api: AryChessApi, white: str, first: str) -> str:
     assert api.new_game("pass_play", {"white_name": white, "black_name": "Rival"})["ok"] is True
     assert api.make_move(first)["ok"] is True
     assert api.make_move("e5")["ok"] is True
@@ -196,7 +196,7 @@ def test_client_archive_scoping_and_shared_game_links(tmp_path) -> None:
 
 
 def test_http_archive_scoping_and_share_link(tmp_path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "scope-web.db")
+    api = AryChessApi(db_path=tmp_path / "scope-web.db")
     server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True)
     server.start()
     try:
@@ -254,7 +254,7 @@ def _read_event(response) -> tuple[str | None, dict]:
 
 
 def test_event_stream_pushes_state_changes(tmp_path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "events.db")
+    api = AryChessApi(db_path=tmp_path / "events.db")
     server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True)
     server.start()
     response = None
@@ -353,7 +353,7 @@ def _raw_post(
 
 
 def test_http_api_rejects_cross_site_posts(tmp_path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "csrf.db")
+    api = AryChessApi(db_path=tmp_path / "csrf.db")
     server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True)
     server.start()
     try:

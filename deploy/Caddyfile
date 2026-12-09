@@ -49,7 +49,7 @@
 	}
 
 	handle {
-		reverse_proxy chess-master:8000 {
+		reverse_proxy arychess:8000 {
 			flush_interval -1
 		}
 	}

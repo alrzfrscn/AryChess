@@ -12,16 +12,16 @@ import pytest
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from chess_master import app as app_module
-from chess_master.bridge import api as api_module
-from chess_master.bridge import sessions as sessions_module
-from chess_master.bridge.asgi_app import (
+from arychess import app as app_module
+from arychess.bridge import api as api_module
+from arychess.bridge import sessions as sessions_module
+from arychess.bridge.asgi_app import (
     RateLimitMiddleware,
     create_asgi_app,
     create_public_app,
 )
-from chess_master.bridge.ws_hub import RoomHub
-from chess_master.paths import WEB_ROOT
+from arychess.bridge.ws_hub import RoomHub
+from arychess.paths import WEB_ROOT
 
 
 def _headers(session: str, client: str) -> dict[str, str]:
@@ -574,10 +574,10 @@ def test_create_public_app_reads_env_and_cli_public_web(
     tmp_path: Path, monkeypatch
 ) -> None:
     db_file = tmp_path / "env-public.db"
-    monkeypatch.setenv("CHESS_MASTER_PUBLIC", "1")
-    monkeypatch.setenv("CHESS_MASTER_MAX_SESSIONS", "333")
-    monkeypatch.setenv("CHESS_MASTER_MAX_ROOMS", "444")
-    monkeypatch.setenv("CHESS_MASTER_DB_PATH", str(db_file))
+    monkeypatch.setenv("ARYCHESS_PUBLIC", "1")
+    monkeypatch.setenv("ARYCHESS_MAX_SESSIONS", "333")
+    monkeypatch.setenv("ARYCHESS_MAX_ROOMS", "444")
+    monkeypatch.setenv("ARYCHESS_DB_PATH", str(db_file))
 
     app = create_public_app()
     with TestClient(app) as client:
@@ -600,7 +600,7 @@ def test_create_public_app_reads_env_and_cli_public_web(
         )
         return 0
 
-    monkeypatch.delenv("CHESS_MASTER_PUBLIC", raising=False)
+    monkeypatch.delenv("ARYCHESS_PUBLIC", raising=False)
     monkeypatch.setattr(app_module, "run_server", fake_run_server)
     assert app_module.main(["--serve", "--public-web", "--port", "8080"]) == 0
     assert seen == {
@@ -705,10 +705,10 @@ def test_rate_limiter_enforces_limits_and_toggles(
             )
             assert r.status_code == 200
 
-    # CHESS_MASTER_RATE_LIMIT=0 disables rate limiting in create_public_app()
-    monkeypatch.setenv("CHESS_MASTER_PUBLIC", "1")
-    monkeypatch.setenv("CHESS_MASTER_DB_PATH", str(tmp_path / "rl-env.db"))
-    monkeypatch.setenv("CHESS_MASTER_RATE_LIMIT", "0")
+    # ARYCHESS_RATE_LIMIT=0 disables rate limiting in create_public_app()
+    monkeypatch.setenv("ARYCHESS_PUBLIC", "1")
+    monkeypatch.setenv("ARYCHESS_DB_PATH", str(tmp_path / "rl-env.db"))
+    monkeypatch.setenv("ARYCHESS_RATE_LIMIT", "0")
     env_off = create_public_app()
     assert env_off.state.rate_limit_enabled is False
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.engine.errors import (
+from arychess.engine.errors import (
     GameOverError,
     IllegalMoveError,
     InvalidFenError,
@@ -14,7 +14,7 @@ from chess_master.engine.errors import (
     InvalidPlyError,
     PromotionRequiredError,
 )
-from chess_master.engine.game import GameSession, bot_pace_for_time_control
+from arychess.engine.game import GameSession, bot_pace_for_time_control
 
 
 def test_new_game_state() -> None:
@@ -64,7 +64,7 @@ def test_stockfish_player_can_choose_black() -> None:
     assert state["players"]["white"]["name"] == "Stockfish 2200"
     assert state["engine"]["bot_color"] == "white"
     assert state["mode_label"] == "Play vs Stockfish"
-    assert state["event"] == "Chess Master - Play vs Stockfish"
+    assert state["event"] == "AryChess - Play vs Stockfish"
 
 
 def test_stockfish_human_name_tracks_the_resolved_color() -> None:

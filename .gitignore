@@ -19,8 +19,8 @@ state/*.db-*
 # OS noise
 .DS_Store
 Thumbs.db
-chess_master_source_bundle.txt
+arychess_source_bundle.txt
 all_files.txt
 update_all_files.py
-chess_master_ai_context_bundle.txt
+arychess_ai_context_bundle.txt
 Export-ProjectForAI.ps1

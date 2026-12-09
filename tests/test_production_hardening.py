@@ -11,18 +11,18 @@ from pathlib import Path
 import chess
 import pytest
 
-from chess_master.analysis.review import ReviewRequest, search_results_from_payload
-from chess_master.bridge.api import ChessMasterApi, stateless_explore_openings
-from chess_master.bridge.asgi_app import RateLimitMiddleware
-from chess_master.bridge.rooms import RoomManager
-from chess_master.bridge.sessions import SessionManager
-from chess_master.bridge.web_server import WebAppServer
-from chess_master.bridge.ws_hub import RoomHub
-from chess_master.engine.errors import InvalidPgnError
-from chess_master.engine.game import GameSession
-from chess_master.engine.pgn_io import parse_pgn
-from chess_master.paths import WEB_ROOT
-from chess_master.storage.db import GameStore
+from arychess.analysis.review import ReviewRequest, search_results_from_payload
+from arychess.bridge.api import AryChessApi, stateless_explore_openings
+from arychess.bridge.asgi_app import RateLimitMiddleware
+from arychess.bridge.rooms import RoomManager
+from arychess.bridge.sessions import SessionManager
+from arychess.bridge.web_server import WebAppServer
+from arychess.bridge.ws_hub import RoomHub
+from arychess.engine.errors import InvalidPgnError
+from arychess.engine.game import GameSession
+from arychess.engine.pgn_io import parse_pgn
+from arychess.paths import WEB_ROOT
+from arychess.storage.db import GameStore
 
 
 def _ok(result) -> dict:
@@ -112,7 +112,7 @@ def test_room_hub_limits_and_close_room() -> None:
 
 
 def test_local_timeout_archived_via_get_game_state(tmp_path: Path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "timeout.db")
+    api = AryChessApi(db_path=tmp_path / "timeout.db")
     try:
         _ok(
             api.new_game(
@@ -131,8 +131,8 @@ def test_local_timeout_archived_via_get_game_state(tmp_path: Path) -> None:
 
 def test_rematch_invalidates_opponent_stale_review() -> None:
     rooms = RoomManager()
-    alice = ChessMasterApi(client_id="alice", rooms=rooms)
-    bob = ChessMasterApi(client_id="bob", rooms=rooms)
+    alice = AryChessApi(client_id="alice", rooms=rooms)
+    bob = AryChessApi(client_id="bob", rooms=rooms)
     try:
         _ok(alice.create_room({}))
         room_id = alice._room_id
@@ -240,7 +240,7 @@ def test_rate_limit_general_cap_and_idle_eviction() -> None:
 
 
 def test_web_server_rejects_origin_when_host_header_missing(tmp_path: Path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "nohost.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "nohost.db", public_web=True)
     server = WebAppServer(WEB_ROOT, api, port=0, expose_api=True, public_web=True)
     server.start()
     try:

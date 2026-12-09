@@ -8,7 +8,7 @@ import time
 import chess
 import pytest
 
-from chess_master.engine.stockfish import (
+from arychess.engine.stockfish import (
     EngineToken,
     StockfishManager,
     discover_engine,

@@ -5,8 +5,8 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.engine.errors import InvalidFenError
-from chess_master.engine.fen import normalize_fen, validate_fen
+from arychess.engine.errors import InvalidFenError
+from arychess.engine.fen import normalize_fen, validate_fen
 
 
 def test_starting_fen_is_valid() -> None:

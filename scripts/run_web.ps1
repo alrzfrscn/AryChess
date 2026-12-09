@@ -1,4 +1,4 @@
-# Launch the multi-user Chess Master web server on the LAN.
+# Launch the multi-user AryChess web server on the LAN.
 $ErrorActionPreference = "Stop"
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -17,7 +17,7 @@ $lanIp = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
     } |
     Select-Object -First 1 -ExpandProperty IPAddress
 
-Write-Host "Chess Master web server" -ForegroundColor Green
+Write-Host "AryChess web server" -ForegroundColor Green
 Write-Host "  Local: http://127.0.0.1:$port"
 if ($lanIp) {
     Write-Host "  LAN:   http://${lanIp}:$port"
@@ -26,4 +26,4 @@ if ($lanIp) {
 }
 Write-Host "Press Ctrl+C to stop." -ForegroundColor DarkGray
 
-& $python -m chess_master --serve --host 0.0.0.0 --port $port
+& $python -m arychess --serve --host 0.0.0.0 --port $port

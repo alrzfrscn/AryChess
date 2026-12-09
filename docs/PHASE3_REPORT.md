@@ -1,4 +1,4 @@
-# Chess Master — Phase 3 Engineering Report
+# AryChess — Phase 3 Engineering Report
 
 **Version:** 0.3.0  
 **Phase:** 3 — Game Review, classification, accuracy and estimated Elo  
@@ -37,8 +37,8 @@ opening explorer, cloud sync, accounts, advanced training — to a later phase.
 ## 2. Directory tree and module map
 
 ```text
-Chess Master/
-|-- src/chess_master/
+AryChess/
+|-- src/arychess/
 |   |-- __init__.py                 Package version: 0.3.0
 |   |-- analysis/
 |   |   |-- __init__.py
@@ -86,7 +86,7 @@ Chess Master/
 | `engine/coordinator.py` | Review start/cancel/payload, progress/completion callbacks, signature invalidation, bot-turn cancellation and review-aware scheduling. |
 | `bridge/api.py` | Three review methods, validation, `capabilities.game_review`, method/phase metadata and compact review in state/poll. |
 | `web/assets/js/reviewPanel.js` | Review UI lifecycle, presets, polling updates, report fetch, stats, opening, counts, move list and navigation. |
-| `web/assets/js/app.js` | Review panel construction, state fingerprint, board navigation and `window.chessMaster` API exposure. |
+| `web/assets/js/app.js` | Review panel construction, state fingerprint, board navigation and `window.aryChess` API exposure. |
 
 ---
 
@@ -279,7 +279,7 @@ New suites:
 ### 7.2 Smoke test
 
 ```text
-python -m chess_master --smoke-test
+python -m arychess --smoke-test
 ```
 
 Result: hidden PyWebView window created, local asset server started, window
@@ -288,7 +288,7 @@ closed after three seconds, exit code 0.
 ### 7.3 Real-engine benchmark
 
 A temporary harness (not shipped with the app) loaded The Opera Game through
-`ChessMasterApi` and polled `get_game_review(full=true)` until completion. Each
+`AryChessApi` and polled `get_game_review(full=true)` until completion. Each
 preset used a fresh API instance and a cold review cache. The benchmark used
 the bundled Stockfish binary and the production `StockfishManager` worker.
 
@@ -372,7 +372,7 @@ measurement for all three presets.
 - [x] Compact review in state and poll; full report on demand
 - [x] Review-tab UI and graded move navigation
 - [x] 179 pytest checks passing
-- [x] `python -m chess_master --smoke-test` passing
+- [x] `python -m arychess --smoke-test` passing
 - [x] Real-engine benchmarks recorded
 - [x] Canonical formulas documented in the game-review skill
 - [x] Phase 4 not started

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { canHumanMove, executeNavigate } from "../../src/chess_master/web/assets/js/state.js";
+import { canHumanMove, executeNavigate } from "../../src/arychess/web/assets/js/state.js";
 
 test("executeNavigate clears navigating before applyState so board unlocks immediately", async () => {
   const initial = {

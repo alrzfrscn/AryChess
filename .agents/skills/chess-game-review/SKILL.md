@@ -11,13 +11,13 @@ update the implementation and its tests.
 
 Phase 3 implementation lives in:
 
-- `src/chess_master/analysis/review.py` — two-pass pipeline and report
-- `src/chess_master/analysis/classifier.py` — ten labels and Brilliant/Great gates
-- `src/chess_master/analysis/metrics.py` — accuracy, ACPL, phases, estimated Elo
-- `src/chess_master/analysis/openings.py` — bundled ECO trie and Polyglot extension
-- `src/chess_master/analysis/winprob.py` — Lichess logistic and accuracy curves
-- `src/chess_master/engine/stockfish.py` — worker, MultiPV searches and cache
-- `src/chess_master/engine/coordinator.py` — review lifecycle and invalidation
+- `src/arychess/analysis/review.py` — two-pass pipeline and report
+- `src/arychess/analysis/classifier.py` — ten labels and Brilliant/Great gates
+- `src/arychess/analysis/metrics.py` — accuracy, ACPL, phases, estimated Elo
+- `src/arychess/analysis/openings.py` — bundled ECO trie and Polyglot extension
+- `src/arychess/analysis/winprob.py` — Lichess logistic and accuracy curves
+- `src/arychess/engine/stockfish.py` — worker, MultiPV searches and cache
+- `src/arychess/engine/coordinator.py` — review lifecycle and invalidation
 
 ## When to Use
 
@@ -703,7 +703,7 @@ turn does invalidate it. Cancellation uses a dedicated event plus
 - Signature invalidation on move change; navigation does not cancel.
 - Golden payload keys for a 4-ply game, including `cp_loss`, `win_loss`,
   `accuracy`, `classification`, `confirmed`, totals and timing.
-- Full pytest suite and `python -m chess_master --smoke-test`.
+- Full pytest suite and `python -m arychess --smoke-test`.
 
 ## References
 

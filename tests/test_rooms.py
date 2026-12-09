@@ -5,9 +5,9 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.bridge.rooms import RoomManager
-from chess_master.engine.stockfish import EngineToken, StockfishManager
+from arychess.bridge.api import AryChessApi
+from arychess.bridge.rooms import RoomManager
+from arychess.engine.stockfish import EngineToken, StockfishManager
 
 
 def assert_ok(response: dict) -> dict:
@@ -23,8 +23,8 @@ def assert_error(response: dict, code: str) -> dict:
     return response["error"]
 
 
-def make_api(client_id: str, rooms: RoomManager) -> ChessMasterApi:
-    return ChessMasterApi(client_id=client_id, rooms=rooms)
+def make_api(client_id: str, rooms: RoomManager) -> AryChessApi:
+    return AryChessApi(client_id=client_id, rooms=rooms)
 
 
 def open_room(rooms: RoomManager):
@@ -174,7 +174,7 @@ def test_idle_rooms_expire() -> None:
 
 
 def test_event_fingerprint_tracks_room_changes() -> None:
-    from chess_master.bridge.web_server import _state_fingerprint
+    from arychess.bridge.web_server import _state_fingerprint
 
     rooms = RoomManager()
     alice = make_api("alice", rooms)
@@ -206,9 +206,9 @@ def test_event_fingerprint_tracks_room_changes() -> None:
 
 
 def test_web_sessions_share_one_room_registry() -> None:
-    from chess_master.bridge.sessions import SessionManager
+    from arychess.bridge.sessions import SessionManager
 
-    sessions = SessionManager(ChessMasterApi())
+    sessions = SessionManager(AryChessApi())
     try:
         alice = sessions.api_for("session-a", "alice")
         bob = sessions.api_for("session-b", "bob")
@@ -224,9 +224,9 @@ def test_web_sessions_share_one_room_registry() -> None:
 def test_same_browser_two_tabs_take_opposite_seats() -> None:
     """Two tabs share localStorage's client_id but have different session_ids."""
 
-    from chess_master.bridge.sessions import SessionManager
+    from arychess.bridge.sessions import SessionManager
 
-    sessions = SessionManager(ChessMasterApi())
+    sessions = SessionManager(AryChessApi())
     try:
         tab_one = sessions.api_for("session_1", "shared-client")
         tab_two = sessions.api_for("session_2", "shared-client")
@@ -259,7 +259,7 @@ def test_client_id_reconnect_across_tabs() -> None:
     assert_ok(guest.join_room(code))
 
     # Same client, new session (browser restart): the client keeps its seat.
-    returning = ChessMasterApi(client_id="bob", session_id="fresh-session", rooms=rooms)
+    returning = AryChessApi(client_id="bob", session_id="fresh-session", rooms=rooms)
     state = assert_ok(returning.join_room(code))
     assert state["room"]["seat"] == "black"
     assert state["room"]["status"] == "active"
@@ -356,14 +356,14 @@ def test_post_checkmate_navigation_keeps_finished_and_isolates_cursors() -> None
 
 def test_black_reconnect_from_new_tab_keeps_seat() -> None:
     rooms = RoomManager()
-    host = ChessMasterApi(client_id="alice", session_id="tab-a1", rooms=rooms)
-    guest = ChessMasterApi(client_id="bob", session_id="tab-b1", rooms=rooms)
+    host = AryChessApi(client_id="alice", session_id="tab-a1", rooms=rooms)
+    guest = AryChessApi(client_id="bob", session_id="tab-b1", rooms=rooms)
     code = assert_ok(host.create_room())["room"]["room_id"]
     joined = assert_ok(guest.join_room(code))
     assert joined["room"]["seat"] == "black"
 
     # Bob opens a fresh browser tab with the same client_id and a new session_id.
-    reconnected = ChessMasterApi(client_id="bob", session_id="tab-b2", rooms=rooms)
+    reconnected = AryChessApi(client_id="bob", session_id="tab-b2", rooms=rooms)
     state = assert_ok(reconnected.join_room(code))
     assert state["room"]["seat"] == "black"
     assert state["room"]["spectator"] is False
@@ -375,12 +375,12 @@ def test_black_reconnect_from_new_tab_keeps_seat() -> None:
 
 
 def test_load_archived_game_leaves_active_room() -> None:
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(":memory:")
     rooms = RoomManager()
-    alice = ChessMasterApi(store=store, client_id="alice", session_id="tab-a", rooms=rooms)
-    bob = ChessMasterApi(store=store, client_id="bob", session_id="tab-b", rooms=rooms)
+    alice = AryChessApi(store=store, client_id="alice", session_id="tab-a", rooms=rooms)
+    bob = AryChessApi(store=store, client_id="bob", session_id="tab-b", rooms=rooms)
     try:
         assert_ok(alice.new_game("pass_play"))
         assert_ok(alice.make_move("e4"))
@@ -415,7 +415,7 @@ def test_room_manager_enforces_max_rooms_after_pruning() -> None:
     r2 = rooms.create_room("c2")
     assert r1.room_id != r2.room_id
 
-    from chess_master.engine.errors import InvalidInputError
+    from arychess.engine.errors import InvalidInputError
 
     with pytest.raises(InvalidInputError) as exc:
         rooms.create_room("c3")

@@ -12,16 +12,16 @@ from pathlib import Path
 
 import pytest
 
-from chess_master.bridge import api as api_module
-from chess_master.bridge import sessions as sessions_module
-from chess_master.bridge import web_server as web_server_module
-from chess_master.bridge.api import ChessMasterApi, DEFAULT_PUBLIC_MAX_GAMES
-from chess_master.bridge.rooms import RoomManager
-from chess_master.bridge.sessions import SessionManager
-from chess_master.bridge.web_server import WebAppServer
-from chess_master.engine.pgn_io import MAX_PGN_BYTES
-from chess_master.paths import WEB_ROOT
-from chess_master.storage.db import GameStore
+from arychess.bridge import api as api_module
+from arychess.bridge import sessions as sessions_module
+from arychess.bridge import web_server as web_server_module
+from arychess.bridge.api import AryChessApi, DEFAULT_PUBLIC_MAX_GAMES
+from arychess.bridge.rooms import RoomManager
+from arychess.bridge.sessions import SessionManager
+from arychess.bridge.web_server import WebAppServer
+from arychess.engine.pgn_io import MAX_PGN_BYTES
+from arychess.paths import WEB_ROOT
+from arychess.storage.db import GameStore
 
 
 def _post_raw(
@@ -96,7 +96,7 @@ def test_shared_game_visitor_never_sees_client_id_or_overwrites_owner_http(
     tmp_path: Path,
 ) -> None:
     store = GameStore(tmp_path / "public.db")
-    template = ChessMasterApi(store=store, public_web=True)
+    template = AryChessApi(store=store, public_web=True)
     server = WebAppServer(
         WEB_ROOT, template, port=0, expose_api=True, public_web=True
     )
@@ -162,7 +162,7 @@ def test_public_web_disables_native_stockfish_and_filesystem_config(
     monkeypatch.setattr(sessions_module, "StockfishManager", fail_stockfish)
     monkeypatch.setattr(Path, "exists", fail_exists)
 
-    api = ChessMasterApi(db_path=tmp_path / "pub.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "pub.db", public_web=True)
     try:
         cfg = api.configure_engine_path("/etc/passwd")
         assert cfg["ok"] is False
@@ -186,8 +186,8 @@ def test_public_web_disables_native_stockfish_and_filesystem_config(
 
 
 def test_public_web_env_flag_activates_hardening(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("CHESS_MASTER_PUBLIC", "1")
-    api = ChessMasterApi(db_path=tmp_path / "env.db")
+    monkeypatch.setenv("ARYCHESS_PUBLIC", "1")
+    api = AryChessApi(db_path=tmp_path / "env.db")
     try:
         assert api.public_web is True
         info = api.get_api_info()["data"]
@@ -202,7 +202,7 @@ def test_public_web_env_flag_activates_hardening(tmp_path: Path, monkeypatch) ->
 def test_public_web_sanitizes_paths_across_info_and_archive_responses(
     tmp_path: Path,
 ) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "secret-folder" / "chess.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "secret-folder" / "chess.db", public_web=True)
     try:
         api.new_game("pass_play")
         api.make_move("e4")
@@ -243,7 +243,7 @@ def test_public_web_sanitizes_paths_across_info_and_archive_responses(
 def test_public_web_http_requires_headers_and_rejects_local_client(
     tmp_path: Path,
 ) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "http.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "http.db", public_web=True)
     server = WebAppServer(
         WEB_ROOT, api, port=0, expose_api=True, public_web=True
     )
@@ -311,7 +311,7 @@ def test_public_web_http_requires_headers_and_rejects_local_client(
 def test_http_rejects_origin_null_and_cross_origin(
     tmp_path: Path, bad_origin: str
 ) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "csrf.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "csrf.db", public_web=True)
     server = WebAppServer(
         WEB_ROOT, api, port=0, expose_api=True, public_web=True
     )
@@ -336,7 +336,7 @@ def test_http_rejects_origin_null_and_cross_origin(
 
 @pytest.mark.parametrize("bad_json", [b'{"args": [NaN]}', b'{"args": [Infinity]}', b'{"args": [-Infinity]}'])
 def test_http_rejects_nan_and_infinity_json(tmp_path: Path, bad_json: bytes) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "json.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "json.db", public_web=True)
     server = WebAppServer(
         WEB_ROOT, api, port=0, expose_api=True, public_web=True
     )
@@ -399,7 +399,7 @@ def test_public_web_http_enforces_max_rooms_and_rejects_oversized_pgn(
     sessions = SessionManager(
         db_path=tmp_path / "rooms-http.db", public_web=True, rooms=rooms
     )
-    api = ChessMasterApi(store=sessions.store, rooms=rooms, public_web=True)
+    api = AryChessApi(store=sessions.store, rooms=rooms, public_web=True)
     server = WebAppServer(
         WEB_ROOT, api, port=0, expose_api=True, sessions=sessions, public_web=True
     )
@@ -430,7 +430,7 @@ def test_sse_eviction_emits_session_expired_without_eviction_storm(
     sessions = SessionManager(
         db_path=tmp_path / "sse.db", max_sessions=1, public_web=True
     )
-    api = ChessMasterApi(store=sessions.store, public_web=True)
+    api = AryChessApi(store=sessions.store, public_web=True)
     server = WebAppServer(
         WEB_ROOT, api, port=0, expose_api=True, sessions=sessions, public_web=True
     )
@@ -474,7 +474,7 @@ def test_http_request_socket_timeout_aborts_stalled_post(
     tmp_path: Path, monkeypatch
 ) -> None:
     monkeypatch.setattr(web_server_module, "_REQUEST_TIMEOUT", 0.25)
-    api = ChessMasterApi(db_path=tmp_path / "timeout.db", public_web=True)
+    api = AryChessApi(db_path=tmp_path / "timeout.db", public_web=True)
     server = WebAppServer(
         WEB_ROOT, api, port=0, expose_api=True, public_web=True
     )

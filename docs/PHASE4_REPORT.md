@@ -1,4 +1,4 @@
-# Chess Master — Phase 4 Engineering Report
+# AryChess — Phase 4 Engineering Report
 
 **Release:** v1.0.0  
 **Phase:** 4 of 4 — Game Review dashboard and final packaging  
@@ -161,7 +161,7 @@ Key properties:
   the result.
 - Cancellation is cooperative and checked between searches.
 
-Primary file: `src/chess_master/analysis/review.py`.
+Primary file: `src/arychess/analysis/review.py`.
 
 ### 5.2 Frontend
 
@@ -674,9 +674,9 @@ npm run build
 ### 14.3 Desktop smoke test
 
 ```text
-.\.venv\Scripts\python.exe -m chess_master --smoke-test
-2026-10-22 10:31:15,538 INFO chess_master.bridge.web_server: Serving Chess Master UI at http://127.0.0.1:40550/
-2026-10-22 10:31:15,540 INFO chess_master.app: Smoke-test window created (hidden); closing in 3 seconds.
+.\.venv\Scripts\python.exe -m arychess --smoke-test
+2026-10-22 10:31:15,538 INFO arychess.bridge.web_server: Serving AryChess UI at http://127.0.0.1:40550/
+2026-10-22 10:31:15,540 INFO arychess.app: Smoke-test window created (hidden); closing in 3 seconds.
 ```
 
 ---
@@ -703,24 +703,24 @@ the inspector is a single scroll region, so this is expected at 900 px height.
 
 | File | Change |
 | --- | --- |
-| `src/chess_master/analysis/review.py` | `best_move`, `pv_followup`, `eval_chart`, `key_moments`; schema 2, phase 4; PV cap 8 |
-| `src/chess_master/analysis/classifier.py` | Ten-tier deterministic classifier and Brilliant gates (Phase 3, reused) |
-| `src/chess_master/analysis/metrics.py` | Accuracy, ACPL, Elo and phase metrics (Phase 3, reused) |
-| `src/chess_master/analysis/openings.py` | Book detection (Phase 3, reused) |
-| `src/chess_master/bridge/api.py` | `PHASE = 4`, review methods and payloads |
-| `src/chess_master/engine/game.py` | Game state `phase = 4` |
-| `src/chess_master/__init__.py` | `__version__ = "1.0.0"` |
+| `src/arychess/analysis/review.py` | `best_move`, `pv_followup`, `eval_chart`, `key_moments`; schema 2, phase 4; PV cap 8 |
+| `src/arychess/analysis/classifier.py` | Ten-tier deterministic classifier and Brilliant gates (Phase 3, reused) |
+| `src/arychess/analysis/metrics.py` | Accuracy, ACPL, Elo and phase metrics (Phase 3, reused) |
+| `src/arychess/analysis/openings.py` | Book detection (Phase 3, reused) |
+| `src/arychess/bridge/api.py` | `PHASE = 4`, review methods and payloads |
+| `src/arychess/engine/game.py` | Game state `phase = 4` |
+| `src/arychess/__init__.py` | `__version__ = "1.0.0"` |
 
 ### Frontend
 
 | File | Change |
 | --- | --- |
-| `src/chess_master/web/index.html` | Review dashboard markup, CTA, icons, Phase 4/v1.0.0 labels, `K` hint, favicon |
-| `src/chess_master/web/src/styles.css` | Board overlay, badge/tint, chart, coach, PV controls, player cards, matrix, filter, CTA |
-| `src/chess_master/web/assets/css/app.css` | Compiled output |
-| `src/chess_master/web/assets/js/board.js` | Overlay geometry, badge/tint, preview arrows, deferred arrow redraw |
-| `src/chess_master/web/assets/js/reviewPanel.js` | Chart, coach, PV state machine, players, matrix, filter, key moments |
-| `src/chess_master/web/assets/js/app.js` | Preview state, board scenes, CTA, keyboard, report callbacks, debug API |
+| `src/arychess/web/index.html` | Review dashboard markup, CTA, icons, Phase 4/v1.0.0 labels, `K` hint, favicon |
+| `src/arychess/web/src/styles.css` | Board overlay, badge/tint, chart, coach, PV controls, player cards, matrix, filter, CTA |
+| `src/arychess/web/assets/css/app.css` | Compiled output |
+| `src/arychess/web/assets/js/board.js` | Overlay geometry, badge/tint, preview arrows, deferred arrow redraw |
+| `src/arychess/web/assets/js/reviewPanel.js` | Chart, coach, PV state machine, players, matrix, filter, key moments |
+| `src/arychess/web/assets/js/app.js` | Preview state, board scenes, CTA, keyboard, report callbacks, debug API |
 
 ### Packaging and docs
 
@@ -780,11 +780,11 @@ export (PDF/PNG), and a shared review link for the web transport.
 
 ```powershell
 # Desktop
-.\.venv\Scripts\python.exe -m chess_master
+.\.venv\Scripts\python.exe -m arychess
 
 # Development browser + JSON API
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m chess_master --serve --port 8771
+.\.venv\Scripts\python.exe -m arychess --serve --port 8771
 
 # Build UI assets
 npm run build
@@ -793,7 +793,7 @@ npm run build
 .\.venv\Scripts\python.exe -m pytest -q
 
 # Desktop smoke test
-.\.venv\Scripts\python.exe -m chess_master --smoke-test
+.\.venv\Scripts\python.exe -m arychess --smoke-test
 ```
 
 For the QA captures, the loopback server was started at port 8771, the Opera
@@ -821,4 +821,4 @@ ply 19/29.
 - [x] README and Phase 4 report
 - [x] Version 1.0.0 across Python and npm metadata
 
-**Phase 4 is complete. Chess Master v1.0.0 is ready for local use.**
+**Phase 4 is complete. AryChess v1.0.0 is ready for local use.**

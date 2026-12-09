@@ -5,9 +5,9 @@ from __future__ import annotations
 import chess
 import pytest
 
-from chess_master.engine.game import GameSession
-from chess_master.engine.material import board_material, material_summary
-from chess_master.engine.replay import replay_board
+from arychess.engine.game import GameSession
+from arychess.engine.material import board_material, material_summary
+from arychess.engine.replay import replay_board
 
 
 def test_initial_material_is_balanced() -> None:

@@ -4,7 +4,7 @@ Usage::
 
     .\\.venv\\Scripts\\python.exe scripts\\build_exe.py
 
-Produces ``dist/ChessMaster/ChessMaster.exe`` (onedir, self-contained with
+Produces ``dist/AryChess/AryChess.exe`` (onedir, self-contained with
 Stockfish and a writable ``state/``) plus a portable zip next to it.
 """
 
@@ -21,7 +21,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
-APP_NAME = "ChessMaster"
+APP_NAME = "AryChess"
 VERSION = "1.0.0"
 DIST_ROOT = ROOT / "dist"
 APP_DIR = DIST_ROOT / APP_NAME
@@ -29,11 +29,11 @@ ICON_PATH = ROOT / "assets" / "icon.ico"
 ENTRY_PATH = ROOT / "build" / "pyinstaller_entry.py"
 ZIP_PATH = DIST_ROOT / f"{APP_NAME}-v{VERSION}-win64-portable.zip"
 
-WEB_DIR = ROOT / "src" / "chess_master" / "web"
+WEB_DIR = ROOT / "src" / "arychess" / "web"
 LOGO_SVG = WEB_DIR / "assets" / "logo.svg"
 ICON_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
 VENDOR_STOCKFISH = WEB_DIR / "assets" / "vendor" / "stockfish"
-OPENINGS_TSV = ROOT / "src" / "chess_master" / "analysis" / "openings_data.tsv"
+OPENINGS_TSV = ROOT / "src" / "arychess" / "analysis" / "openings_data.tsv"
 LOCAL_STOCKFISH = ROOT / "bin" / "stockfish"
 
 
@@ -62,7 +62,7 @@ def _render_logo(size: int = 1024) -> Image.Image | None:
     browser = _find_browser()
     if browser is None:
         return None
-    with tempfile.TemporaryDirectory(prefix="chessmaster-icon-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="arychess-icon-") as tmp:
         html = Path(tmp) / "logo.html"
         png = Path(tmp) / "logo.png"
         html.write_text(
@@ -119,7 +119,7 @@ def generate_icon(path: Path = ICON_PATH) -> Path:
 def _write_entry() -> Path:
     ENTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
     ENTRY_PATH.write_text(
-        "from chess_master.app import main\n\nraise SystemExit(main())\n",
+        "from arychess.app import main\n\nraise SystemExit(main())\n",
         encoding="utf-8",
     )
     return ENTRY_PATH
@@ -196,9 +196,9 @@ def build() -> Path:
             "--paths",
             str(ROOT / "src"),
             "--add-data",
-            f"{WEB_DIR}{os.pathsep}chess_master/web",
+            f"{WEB_DIR}{os.pathsep}arychess/web",
             "--add-data",
-            f"{OPENINGS_TSV}{os.pathsep}chess_master/analysis",
+            f"{OPENINGS_TSV}{os.pathsep}arychess/analysis",
             "--collect-submodules",
             "webview",
             "--hidden-import",

@@ -6,10 +6,10 @@ import chess
 import chess.pgn
 import pytest
 
-from chess_master.engine.errors import InvalidPgnError
-from chess_master.engine.game import GameSession
-from chess_master.engine.pgn_io import _count_variation_edges, build_pgn, parse_pgn
-from chess_master.models.samples import SAMPLES
+from arychess.engine.errors import InvalidPgnError
+from arychess.engine.game import GameSession
+from arychess.engine.pgn_io import _count_variation_edges, build_pgn, parse_pgn
+from arychess.models.samples import SAMPLES
 
 
 def test_multiline_header_block_and_comments(read_fixture) -> None:
@@ -186,7 +186,7 @@ def test_variation_count_walks_a_deep_tree_iteratively() -> None:
 
 
 def test_parse_pgn_enforces_byte_ply_and_comment_caps() -> None:
-    from chess_master.engine.pgn_io import (
+    from arychess.engine.pgn_io import (
         MAX_PGN_BYTES,
         MAX_PGN_COMMENT_CHARS,
         MAX_PGN_PLIES,

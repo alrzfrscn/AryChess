@@ -7,17 +7,17 @@ from pathlib import Path
 
 import pytest
 
-from chess_master.analysis.review import line_signature
-from chess_master.bridge.api import ChessMasterApi
-from chess_master.models.samples import SAMPLES
+from arychess.analysis.review import line_signature
+from arychess.bridge.api import AryChessApi
+from arychess.models.samples import SAMPLES
 
 
 @pytest.fixture
-def api(tmp_path: Path) -> ChessMasterApi:
-    return ChessMasterApi(db_path=tmp_path / "archive.db")
+def api(tmp_path: Path) -> AryChessApi:
+    return AryChessApi(db_path=tmp_path / "archive.db")
 
 
-def _fools_mate(api: ChessMasterApi, white: str = "White", black: str = "Black") -> dict:
+def _fools_mate(api: AryChessApi, white: str = "White", black: str = "Black") -> dict:
     api.new_game("pass_play", {"white_name": white, "black_name": black})
     for move in ("f3", "e5", "g4", "Qh4#"):
         api.make_move(move)
@@ -54,7 +54,7 @@ def _report(game: dict, *, preset: str = "standard") -> dict:
     }
 
 
-def test_terminal_game_is_auto_saved(api: ChessMasterApi) -> None:
+def test_terminal_game_is_auto_saved(api: AryChessApi) -> None:
     game = _fools_mate(api, "Morphy", "Anderssen")
 
     archive = api.list_archived_games()["data"]
@@ -73,7 +73,7 @@ def test_terminal_game_is_auto_saved(api: ChessMasterApi) -> None:
     assert archive["db_info"]["size_bytes"] > 0
 
 
-def test_pgn_import_is_auto_saved(api: ChessMasterApi) -> None:
+def test_pgn_import_is_auto_saved(api: AryChessApi) -> None:
     state = api.load_pgn(SAMPLES[0]["text"])["data"]
     archive = api.list_archived_games()["data"]
     assert archive["total"] == 1
@@ -84,7 +84,7 @@ def test_pgn_import_is_auto_saved(api: ChessMasterApi) -> None:
     assert "Paul Morphy" in row["pgn"]
 
 
-def test_save_current_game_is_idempotent(api: ChessMasterApi) -> None:
+def test_save_current_game_is_idempotent(api: AryChessApi) -> None:
     api.new_game("pass_play", {"white_name": "Solo", "black_name": "Rival"})
     api.make_move("e4")
     api.make_move("e5")
@@ -96,7 +96,7 @@ def test_save_current_game_is_idempotent(api: ChessMasterApi) -> None:
     assert archive["games"][0]["total_plies"] == 2
 
 
-def test_list_filters_search_and_paging(api: ChessMasterApi) -> None:
+def test_list_filters_search_and_paging(api: AryChessApi) -> None:
     _fools_mate(api, "Alpha", "Beta")
     api.new_game("pass_play", {"white_name": "Gamma", "black_name": "Delta"})
     api.make_move("e4")
@@ -119,7 +119,7 @@ def test_list_filters_search_and_paging(api: ChessMasterApi) -> None:
     assert filtered["total"] == 0
 
 
-def test_review_report_persistence_and_restore(api: ChessMasterApi) -> None:
+def test_review_report_persistence_and_restore(api: AryChessApi) -> None:
     game = _fools_mate(api)
     report = _report(game)
 
@@ -159,7 +159,7 @@ def test_review_report_persistence_and_restore(api: ChessMasterApi) -> None:
     assert restored["review"]["summary"]["acpl"]["white"] == 45.0
 
 
-def test_archive_stats_trend_and_eco_search(api: ChessMasterApi) -> None:
+def test_archive_stats_trend_and_eco_search(api: AryChessApi) -> None:
     game = _fools_mate(api, "Trend White", "Trend Black")
     report = _report(game)
     api._engine.restore_review(report, signature=report["signature"], preset="standard")
@@ -183,7 +183,7 @@ def test_archive_stats_trend_and_eco_search(api: ChessMasterApi) -> None:
         assert found["games"][0]["game_id"] == game["game_id"]
 
 
-def test_rearchive_preserves_review_metrics(api: ChessMasterApi) -> None:
+def test_rearchive_preserves_review_metrics(api: AryChessApi) -> None:
     game = _fools_mate(api, "Keep White", "Keep Black")
     report = _report(game)
     api._engine.restore_review(report, signature=report["signature"], preset="standard")
@@ -204,14 +204,14 @@ def test_rearchive_preserves_review_metrics(api: ChessMasterApi) -> None:
     assert api.list_archived_games()["data"]["stats"]["reviewed"] == 1
 
 
-def test_archived_review_is_available_without_replaying_moves(api: ChessMasterApi) -> None:
+def test_archived_review_is_available_without_replaying_moves(api: AryChessApi) -> None:
     game = _fools_mate(api)
     report = _report(game)
     api._engine.restore_review(report, signature=report["signature"], preset="standard")
     api.get_game_review()
 
     # A fresh API on the same database behaves like a relaunch.
-    reopened = ChessMasterApi(db_path=api._store.path)
+    reopened = AryChessApi(db_path=api._store.path)
     try:
         state = reopened.load_archived_game(game["game_id"])["data"]
         assert state["restored_review"] is True
@@ -222,7 +222,7 @@ def test_archived_review_is_available_without_replaying_moves(api: ChessMasterAp
         reopened._shutdown()
 
 
-def test_export_archive_pgn_batch(api: ChessMasterApi) -> None:
+def test_export_archive_pgn_batch(api: AryChessApi) -> None:
     first = _fools_mate(api, "Export One", "Export Two")
     api.new_game("pass_play", {"white_name": "Export Three", "black_name": "Export Four"})
     api.make_move("e4")
@@ -232,7 +232,7 @@ def test_export_archive_pgn_batch(api: ChessMasterApi) -> None:
 
     batch = api.export_archive_pgn([first["game_id"], second_id])["data"]
     assert batch["count"] == 2
-    assert batch["filename"].startswith("chess-master-archive-")
+    assert batch["filename"].startswith("arychess-archive-")
     assert batch["filename"].endswith(".pgn")
     assert "Export One" in batch["pgn"]
     assert "Export Three" in batch["pgn"]
@@ -241,7 +241,7 @@ def test_export_archive_pgn_batch(api: ChessMasterApi) -> None:
     assert everything["count"] == 2
 
 
-def test_delete_one_game_then_clear_the_archive(api: ChessMasterApi) -> None:
+def test_delete_one_game_then_clear_the_archive(api: AryChessApi) -> None:
     first = _fools_mate(api)
     api.new_game("pass_play", {"white_name": "Keep", "black_name": "Me"})
     api.make_move("e4")
@@ -260,13 +260,13 @@ def test_delete_one_game_then_clear_the_archive(api: ChessMasterApi) -> None:
     assert archive["stats"]["total"] == 0
 
 
-def test_load_missing_archive_returns_structured_error(api: ChessMasterApi) -> None:
+def test_load_missing_archive_returns_structured_error(api: AryChessApi) -> None:
     response = api.load_archived_game("does-not-exist")
     assert response["ok"] is False
     assert response["error"]["code"] == "invalid_input"
 
 
-def test_cleared_archive_is_not_rearchived_by_new_game(api: ChessMasterApi) -> None:
+def test_cleared_archive_is_not_rearchived_by_new_game(api: AryChessApi) -> None:
     _fools_mate(api)
     assert api.clear_game_archive()["data"]["deleted"] == 1
     assert api.list_archived_games()["data"]["total"] == 0
@@ -277,7 +277,7 @@ def test_cleared_archive_is_not_rearchived_by_new_game(api: ChessMasterApi) -> N
 
 
 def test_custom_clock_survives_a_timeout_archive(tmp_path: Path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "clock.db")
+    api = AryChessApi(db_path=tmp_path / "clock.db")
     try:
         api.new_game(
             "pass_play",
@@ -301,7 +301,7 @@ def test_custom_clock_survives_a_timeout_archive(tmp_path: Path) -> None:
 
 
 def test_reset_game_generates_new_id_and_does_not_overwrite_archive(tmp_path: Path) -> None:
-    api = ChessMasterApi(db_path=tmp_path / "reset.db")
+    api = AryChessApi(db_path=tmp_path / "reset.db")
     try:
         first = _fools_mate(api, "First White", "First Black")
         old_id = first["game_id"]
@@ -331,7 +331,7 @@ def test_reset_game_generates_new_id_and_does_not_overwrite_archive(tmp_path: Pa
 
 def test_migrate_upgrades_pre_client_id_schema_with_proper_types(tmp_path: Path) -> None:
     import sqlite3
-    from chess_master.storage.db import GAME_COLUMNS, GameStore
+    from arychess.storage.db import GAME_COLUMNS, GameStore
 
     db_path = tmp_path / "legacy.db"
     conn = sqlite3.connect(str(db_path))
@@ -379,7 +379,7 @@ def test_migrate_upgrades_pre_client_id_schema_with_proper_types(tmp_path: Path)
 
 def test_compressed_review_round_trip_and_legacy_plain_json(tmp_path: Path) -> None:
     import json
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "reviews.db")
     try:
@@ -420,11 +420,11 @@ def test_compressed_review_round_trip_and_legacy_plain_json(tmp_path: Path) -> N
 
 
 def test_export_archive_pgn_bulk_query_respects_client_id(tmp_path: Path) -> None:
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "bulk.db")
-    api_a = ChessMasterApi(store=store, client_id="client-a")
-    api_b = ChessMasterApi(store=store, client_id="client-b")
+    api_a = AryChessApi(store=store, client_id="client-a")
+    api_b = AryChessApi(store=store, client_id="client-b")
     try:
         g_a1 = _fools_mate(api_a, "A1 White", "A1 Black")["game_id"]
         g_b1 = _fools_mate(api_b, "B1 White", "B1 Black")["game_id"]
@@ -442,11 +442,11 @@ def test_export_archive_pgn_bulk_query_respects_client_id(tmp_path: Path) -> Non
 
 
 def test_api_responses_strip_client_id_and_conflict_returns_none(tmp_path: Path) -> None:
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "ownership.db")
-    alice = ChessMasterApi(store=store, client_id="alice-secret")
-    bob = ChessMasterApi(store=store, client_id="bob-visitor")
+    alice = AryChessApi(store=store, client_id="alice-secret")
+    bob = AryChessApi(store=store, client_id="bob-visitor")
     try:
         game = _fools_mate(alice, "Alice", "Rival")
         saved = alice.save_current_game()["data"]
@@ -478,7 +478,7 @@ def test_api_responses_strip_client_id_and_conflict_returns_none(tmp_path: Path)
 
 
 def test_quota_prunes_oldest_games_with_cascading_reviews(tmp_path: Path) -> None:
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "quota.db", max_games_per_client=2)
     try:
@@ -524,10 +524,10 @@ def test_quota_prunes_oldest_games_with_cascading_reviews(tmp_path: Path) -> Non
 
 
 def test_prune_old_games_and_clear_does_not_vacuum(tmp_path: Path, monkeypatch) -> None:
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "retention.db")
-    api = ChessMasterApi(store=store, client_id="client-a")
+    api = AryChessApi(store=store, client_id="client-a")
     try:
         store.upsert_game(
             {
@@ -573,10 +573,10 @@ def test_prune_old_games_and_clear_does_not_vacuum(tmp_path: Path, monkeypatch) 
 
 
 def test_count_games_and_lightweight_list_skip_stats(tmp_path: Path, monkeypatch) -> None:
-    from chess_master.storage.db import GameStore
+    from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "count.db")
-    api = ChessMasterApi(store=store, client_id="visitor-1")
+    api = AryChessApi(store=store, client_id="visitor-1")
     try:
         assert store.count_games(client_id="visitor-1") == 0
         _fools_mate(api, "Alice", "Bob")
