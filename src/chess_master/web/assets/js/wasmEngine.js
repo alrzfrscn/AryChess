@@ -318,7 +318,26 @@ export class WasmEngineClient {
       this.worker = worker;
       this.handshake = "uci";
       worker.onerror = (event) => {
-        settle(event?.message || "The browser engine failed to load.");
+        const message = event?.message || "The browser engine failed to load.";
+        if (!settled) {
+          settle(message);
+          return;
+        }
+        // Post-handshake crash: settle() is a no-op now, so unwind manually
+        // or every queued/live search hangs forever.
+        if (this.current) {
+          this.current.resolve(null);
+          this.current = null;
+        }
+        for (const job of this.jobs) job.resolve(null);
+        this.jobs = [];
+        try { worker.terminate(); } catch { /* already gone */ }
+        if (this.worker === worker) this.worker = null;
+        this.running = false;
+        this.readyPromise = null;
+        this._uciOptions = {};
+        this.handshake = null;
+        this._setStatus("error", event?.message || "The browser engine crashed.");
       };
       worker.onmessage = (event) => {
         const line = typeof event.data === "string" ? event.data : String(event.data?.data ?? "");
@@ -479,7 +498,7 @@ export class WasmEngineClient {
   }
 
   /** Live position analysis: White POV payload shaped like the Python worker. */
-  async analyzePosition(token, startFen, moves, depth = 12, multipv = 3) {
+  async analyzePosition(token, startFen, moves, depth = 12, multipv = 3, movetime = 1200) {
     await this.start();
     const moveList = Array.isArray(moves) ? moves.filter(Boolean) : [];
     const fen = token?.fen || fenFor(startFen, moveList);
@@ -492,6 +511,7 @@ export class WasmEngineClient {
         moves: moveList,
         depth: Math.max(1, Number(depth) || 12),
         multipv: Math.max(1, Number(multipv) || 3),
+        movetime: movetime == null ? null : Math.max(50, Number(movetime) || 1200),
         useCache: true,
       });
     });

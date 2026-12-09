@@ -181,3 +181,12 @@ test("subscribeRoom dispatches room_update, replies to ping, backs off, and stop
   assert.equal(scheduledTimers.length, timersBefore);
   off2();
 });
+
+test("subscribeRoom does not reconnect on 4429 (connection limit)", () => {
+  const timersBefore = scheduledTimers.length;
+  const off = subscribeRoom("k7m2pqrs", () => {});
+  const ws = FakeWebSocket.instances.at(-1);
+  ws.emitClose(4429);
+  assert.equal(scheduledTimers.length, timersBefore);
+  off();
+});

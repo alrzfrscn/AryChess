@@ -534,7 +534,11 @@ def _client_line(raw: Mapping[str, Any], rank: int) -> dict[str, Any]:
     score = raw.get("score_cp")
     mate = raw.get("mate")
     score_cp = _coerce_int(score, "Engine score_cp") if score is not None else None
+    if score_cp is not None and abs(score_cp) > 100_000:
+        raise ValueError("Engine score_cp is out of range.")
     mate_value = _coerce_int(mate, "Engine mate") if mate is not None else None
+    if mate_value is not None and abs(mate_value) > 500:
+        raise ValueError("Engine mate is out of range.")
     win = raw.get("win_prob_white")
     if win is not None:
         win_prob = _clamp(_coerce_finite_float(win, "win_prob_white"), 0.0, 100.0)
@@ -611,6 +615,8 @@ def search_results_from_payload(
             depth = request.base_depth
         if depth < 0:
             raise ValueError("Client evaluation depth must be positive.")
+        if depth > 30:
+            raise ValueError("Client evaluation depth is out of range.")
         raw_multipv = raw.get("multipv")
         multipv = _coerce_int(raw_multipv, "Client evaluation multipv") if raw_multipv is not None else len(normalized)
         if multipv == 0:

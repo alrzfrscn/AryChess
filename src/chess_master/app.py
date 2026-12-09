@@ -72,9 +72,9 @@ def run_server(
 
             from chess_master.bridge.asgi_app import create_asgi_app
         except ImportError:
-            if effective_public:
+            if effective_public or host != "127.0.0.1":
                 logger.error(
-                    "Starlette and Uvicorn are required for public web mode. "
+                    "Starlette and Uvicorn are required for public/non-loopback web mode. "
                     "Install with `pip install -e \".[web]\"`."
                 )
                 return 1

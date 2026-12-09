@@ -64,6 +64,7 @@ from chess_master.engine.errors import (
     InvalidModeError,
 )
 from chess_master.engine.fen import validate_fen
+from chess_master.engine.pgn_io import MAX_PGN_PLIES
 from chess_master.engine.game import (
     DEFAULT_BOT_ELO,
     MAX_BOT_ELO,
@@ -500,6 +501,9 @@ class ChessMasterApi:
         if fair_play or self._public_web:
             state["evaluation"]["enabled"] = False
             state["evaluation"]["arrows"] = False
+        invalidate = getattr(self._engine, "_invalidate_review_if_needed", None)
+        if callable(invalidate):
+            invalidate(self._session)
         state["review"] = self._engine.game_review()
         state["room"] = (
             room.to_state(self._client_id, self._session_id) if room is not None else None
@@ -706,10 +710,10 @@ class ChessMasterApi:
         """Open a shareable online room; the creator hosts the white seat."""
 
         def operation() -> dict[str, Any]:
-            self._archive_before_replacing()
             room = self._rooms.create_room(
                 self._client_id, options, session_id=self._session_id
             )
+            self._archive_before_replacing()
             self._room_id = room.room_id
             self._room_view_ply = None
             self._room_view_game_id = None
@@ -742,8 +746,24 @@ class ChessMasterApi:
 
         def operation() -> dict[str, Any]:
             room = self._require_room()
-            self._archive_current(force=True)
+            snapshot: dict[str, Any] | None = None
+            if self._cleared_game_id != self._session.game_id:
+                try:
+                    snapshot = {
+                        **self._session.to_archive(),
+                        "client_id": self._client_id,
+                    }
+                except Exception:
+                    logger.debug("Failed to snapshot game before rematch", exc_info=True)
             self._rooms.rematch(room, self._client_id, self._session_id)
+            if snapshot is not None:
+                try:
+                    self._store.upsert_game(
+                        snapshot,
+                        max_games_per_client=self._max_games_per_client,
+                    )
+                except Exception:
+                    logger.debug("Failed to archive game before rematch", exc_info=True)
             self._room_view_ply = None
             self._room_view_game_id = None
             self._bind_session(room.session)
@@ -857,7 +877,13 @@ class ChessMasterApi:
     def get_game_state(self) -> dict[str, Any]:
         """Return the full serialized game state."""
 
-        return self._execute(self._compose_state)
+        def operation() -> dict[str, Any]:
+            state = self._compose_state()
+            if (state.get("status") or {}).get("state") == "timeout":
+                self._archive_terminal(state)
+            return state
+
+        return self._execute(operation)
 
     def _state_fingerprint(self) -> dict[str, Any]:
         """A cheap SSE snapshot: scalar reads only, never the full state."""
@@ -1414,6 +1440,7 @@ class ChessMasterApi:
                 engine_payload=self._engine.engine_payload(self._session),
                 analysis_options=self._analysis_options,
                 phase=self.PHASE,
+                sse_events=True,
             )
         )
 
@@ -1461,7 +1488,19 @@ class ChessMasterApi:
     def _detach(self) -> None:
         """Release a pooled web session; the shared worker and archive stay alive."""
 
-        self._engine.detach()
+        with self._lock:
+            try:
+                if self._room_id is not None:
+                    with self._rooms.lock:
+                        self._archive_current(force=False)
+                else:
+                    self._archive_current(force=False)
+            except Exception:
+                logger.debug("Failed to archive game on detach", exc_info=True)
+        try:
+            self._engine.detach()
+        except Exception:
+            logger.debug("Failed to detach engine", exc_info=True)
 
 
 def _default_engine_payload(*, public_web: bool, worker: Any | None = None) -> dict[str, Any]:
@@ -1677,6 +1716,7 @@ def build_api_info(
     phase: int = ChessMasterApi.PHASE,
     room_websocket: bool = False,
     stateless_get: bool = False,
+    sse_events: bool = False,
 ) -> dict[str, Any]:
     """Build the authoritative API metadata payload without needing a live session."""
 
@@ -1763,6 +1803,7 @@ def build_api_info(
             "rematch": True,
             "room_websocket": bool(room_websocket),
             "stateless_get": bool(stateless_get),
+            "sse_events": bool(sse_events),
         },
         "archive": {"db_info": _db_info_payload(store, public_web=public_web)},
         "analysis": model_info(),
@@ -1828,6 +1869,11 @@ def stateless_explore_openings(
             move_list = [str(item).strip() for item in moves if str(item).strip()]
         else:
             raise InvalidInputError("Opening moves must be text or a move list.")
+        if len(move_list) > MAX_PGN_PLIES:
+            raise InvalidInputError(
+                f"Opening explorer accepts at most {MAX_PGN_PLIES} moves.",
+                details={"max_moves": MAX_PGN_PLIES},
+            )
         fen: str | None = None
         if start_fen is not None:
             if not isinstance(start_fen, str):

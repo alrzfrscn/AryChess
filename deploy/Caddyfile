@@ -1,14 +1,29 @@
 {$SITE_DOMAIN:localhost} {
 	encode zstd gzip
 
+	request_body {
+		max_size 3MB
+	}
+
 	header {
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	}
 
 	@https protocol https
 	header @https Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	@wasm {
+		path *.wasm
+	}
+	handle @wasm {
+		root * /srv/web
+		header Cache-Control "public, max-age=604800"
+		header Content-Type "application/wasm"
+		file_server
+	}
 
 	@static_long {
 		path /assets/vendor/* /assets/fonts/* /assets/pieces/*

@@ -25,7 +25,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
-import uuid
 
 import anyio
 import chess
@@ -63,6 +62,7 @@ from chess_master.bridge.sessions import (
     is_valid_session_id,
 )
 from chess_master.bridge.ws_hub import RoomHub
+from chess_master.engine.game import new_game_id
 from chess_master.paths import WEB_ROOT
 
 __all__ = [
@@ -274,7 +274,7 @@ def _json_response(
 def _stamp_initial_state(template_data: dict[str, Any]) -> dict[str, Any]:
     """Shallow-copy the pre-built initial Pass & Play state with a fresh id & timestamp."""
 
-    game_id = uuid.uuid4().hex[:12]
+    game_id = new_game_id()
     created_at = (
         datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     )
@@ -374,13 +374,36 @@ class RateLimitMiddleware:
             return str(client[0])
         return "unknown"
 
+    def _evict_idle_bucket(self, now: float, *, exclude: str | None = None) -> bool:
+        """Evict one refilled bucket among the 64 oldest, if any."""
+
+        for key in list(self._buckets)[:64]:
+            if key == exclude:
+                continue
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                continue
+            general = min(
+                self._general_cap,
+                bucket.general_tokens + max(0.0, now - bucket.general_ts) * self._general_rate,
+            )
+            expensive = min(
+                self._expensive_cap,
+                bucket.expensive_tokens + max(0.0, now - bucket.expensive_ts) * self._expensive_rate,
+            )
+            if general >= self._general_cap and expensive >= self._expensive_cap:
+                del self._buckets[key]
+                return True
+        return False
+
     def _consume(self, client_ip: str, method_name: str, now: float) -> int | None:
         bucket = self._buckets.get(client_ip)
         if bucket is None:
             bucket = _ClientBucket(self._general_cap, self._expensive_cap, now)
             self._buckets[client_ip] = bucket
             while len(self._buckets) > self._max_clients:
-                self._buckets.popitem(last=False)
+                if not self._evict_idle_bucket(now, exclude=client_ip):
+                    self._buckets.popitem(last=False)
         else:
             self._buckets.move_to_end(client_ip)
 
@@ -412,16 +435,21 @@ class RateLimitMiddleware:
         return None
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope.get("method") != "POST":
+        if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
         path = scope.get("path") or ""
-        if not path.startswith("/api/"):
+        method = scope.get("method") or ""
+        if method == "POST" and path.startswith("/api/"):
+            method_name = path[5:].strip("/")
+        elif method == "GET" and (
+            path.startswith("/api/openings/") or path.startswith("/api/archive/")
+        ):
+            method_name = ""
+        else:
             await self.app(scope, receive, send)
             return
-
-        method_name = path[5:].strip("/")
         client_ip = self._client_ip(scope)
         retry_after = self._consume(client_ip, method_name, time.monotonic())
         if retry_after is not None:
@@ -475,13 +503,29 @@ async def _maintenance_loop(
     *,
     public_web: bool,
     interval_seconds: float = _MAINTENANCE_INTERVAL_SECONDS,
+    hub: RoomHub | None = None,
 ) -> None:
     try:
         while True:
             await asyncio.sleep(interval_seconds)
             try:
-                dropped_rooms = rooms.prune_expired()
-                dropped_sessions = sessions.prune_expired()
+                pruned_rooms = await anyio.to_thread.run_sync(
+                    rooms.prune_expired_rooms
+                )
+                dropped_rooms = len(pruned_rooms)
+                dropped_sessions = await anyio.to_thread.run_sync(
+                    sessions.prune_expired
+                )
+                if hub is not None:
+                    for room in pruned_rooms:
+                        try:
+                            await hub.close_room(
+                                room.room_id, code=4404, reason="Room expired"
+                            )
+                        except Exception:
+                            logger.debug(
+                                "Failed to close expired room sockets", exc_info=True
+                            )
                 pruned_games = 0
                 if public_web:
                     pruned_games = await anyio.to_thread.run_sync(
@@ -521,7 +565,29 @@ def create_asgi_app(
         and rate_limit
         and os.environ.get("CHESS_MASTER_RATE_LIMIT", "").strip() != "0"
     )
-    rooms = RoomManager(idle_ttl=idle_ttl, max_rooms=max_rooms)
+    _sessions_holder: list[SessionManager | None] = [None]
+
+    def _archive_pruned_room(room: Any) -> None:
+        try:
+            manager = _sessions_holder[0]
+            if manager is None:
+                return
+            session = getattr(room, "session", None)
+            if session is None or int(getattr(session, "total_plies", 0) or 0) < 2:
+                return
+            manager.store.upsert_game(
+                {
+                    **session.to_archive(),
+                    "client_id": getattr(room, "white_client", "") or "local",
+                },
+                max_games_per_client=max_games_per_client,
+            )
+        except Exception:
+            logger.debug("Failed to archive pruned room game", exc_info=True)
+
+    rooms = RoomManager(
+        idle_ttl=idle_ttl, max_rooms=max_rooms, on_prune=_archive_pruned_room
+    )
     sessions = SessionManager(
         engine_path=None if resolved_public else engine_path,
         db_path=db_path,
@@ -532,6 +598,7 @@ def create_asgi_app(
         max_games_per_client=max_games_per_client,
         max_rooms=max_rooms,
     )
+    _sessions_holder[0] = sessions
     hub = RoomHub()
     fallback_api_holder: list[ChessMasterApi | None] = [None]
 
@@ -580,7 +647,7 @@ def create_asgi_app(
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         task = asyncio.create_task(
-            _maintenance_loop(sessions, rooms, public_web=resolved_public),
+            _maintenance_loop(sessions, rooms, public_web=resolved_public, hub=hub),
             name="chess-master-maintenance",
         )
         try:
@@ -673,7 +740,11 @@ def create_asgi_app(
                     "invalid_input",
                     "Opening search limit must be a whole number.",
                 )
-        payload = stateless_search_openings(query=query, eco_prefix=eco, limit=limit)
+        payload = await anyio.to_thread.run_sync(
+            lambda: stateless_search_openings(
+                query=query, eco_prefix=eco, limit=limit
+            )
+        )
         return _json_response(payload, status_code=200 if payload.get("ok") else 400)
 
     async def api_openings_explore(request: Request) -> Response:
@@ -683,7 +754,9 @@ def create_asgi_app(
             start_fen is None or start_fen.strip() in ("", chess.STARTING_FEN)
         ):
             return _bytes_response(_CACHED_START_EXPLORE_BYTES)
-        payload = stateless_explore_openings(moves=moves, start_fen=start_fen)
+        payload = await anyio.to_thread.run_sync(
+            lambda: stateless_explore_openings(moves=moves, start_fen=start_fen)
+        )
         return _json_response(payload, status_code=200 if payload.get("ok") else 400)
 
     async def api_not_found(request: Request) -> Response:
@@ -779,7 +852,9 @@ def create_asgi_app(
 
         try:
             existing: ChessMasterApi | None = (
-                sessions.peek(session_raw, client_raw or None)
+                await anyio.to_thread.run_sync(
+                    sessions.peek, session_raw, client_raw or None
+                )
                 if session_raw
                 else fallback_api_holder[0]
             )
@@ -813,7 +888,9 @@ def create_asgi_app(
 
         if session_raw:
             try:
-                target = sessions.api_for(session_raw, effective_client, create=True)
+                target = await anyio.to_thread.run_sync(
+                    sessions.api_for, session_raw, effective_client
+                )
             except ValueError as exc:
                 code = (
                     "invalid_client"
@@ -822,7 +899,7 @@ def create_asgi_app(
                 )
                 return _error_response(400, code, str(exc))
         else:
-            target = _get_fallback_api()
+            target = await anyio.to_thread.run_sync(_get_fallback_api)
 
         def _invoke_and_check() -> tuple[dict[str, Any], dict[str, Any] | None]:
             prev_timeout = False
@@ -854,6 +931,7 @@ def create_asgi_app(
                 if isinstance(caps, dict):
                     caps["room_websocket"] = True
                     caps["stateless_get"] = True
+                    caps["sse_events"] = False
 
             broadcast_msg: dict[str, Any] | None = None
             if (
@@ -910,14 +988,29 @@ def create_asgi_app(
             await websocket.close(code=4404, reason="Room not found")
             return
 
-        rooms.prune_expired()
+        pruned_rooms = await anyio.to_thread.run_sync(rooms.prune_expired_rooms)
+        for pruned_room in pruned_rooms:
+            try:
+                await hub.close_room(
+                    pruned_room.room_id, code=4404, reason="Room expired"
+                )
+            except Exception:
+                logger.debug("Failed to close expired room sockets", exc_info=True)
         if rooms.get_room(code) is None:
             await websocket.accept()
             await websocket.close(code=4404, reason="Room not found")
             return
 
         await websocket.accept()
-        hub.connect(code, websocket)
+        if not hub.connect(code, websocket):
+            try:
+                await websocket.close(
+                    code=4429, reason="Room connection limit reached"
+                )
+            except (RuntimeError, ConnectionError, OSError):
+                pass
+            return
+        missed_pongs = 0
         try:
             await websocket.send_json({"type": "connected", "room_id": code})
             while True:
@@ -926,12 +1019,29 @@ def create_asgi_app(
                         websocket.receive(), timeout=_WS_HEARTBEAT_SECONDS
                     )
                 except asyncio.TimeoutError:
-                    await websocket.send_json({"type": "ping"})
+                    try:
+                        await asyncio.wait_for(
+                            websocket.send_json({"type": "ping"}), timeout=5.0
+                        )
+                    except Exception:
+                        break
+                    missed_pongs += 1
+                    if missed_pongs >= 2:
+                        break
                     continue
 
                 if message.get("type") == "websocket.disconnect":
                     break
+                missed_pongs = 0
                 text = message.get("text")
+                if text is not None and len(text.encode("utf-8", "ignore")) > 1024:
+                    try:
+                        await websocket.close(
+                            code=1009, reason="Message too large"
+                        )
+                    except (RuntimeError, ConnectionError, OSError):
+                        pass
+                    break
                 if text is not None:
                     cleaned = text.strip()
                     if cleaned == "ping":
@@ -943,7 +1053,13 @@ def create_asgi_app(
                             parsed = None
                         if isinstance(parsed, dict) and parsed.get("type") == "ping":
                             await websocket.send_json({"type": "pong"})
-        except WebSocketDisconnect:
+        except (
+            WebSocketDisconnect,
+            RuntimeError,
+            ConnectionError,
+            OSError,
+            asyncio.TimeoutError,
+        ):
             pass
         finally:
             hub.disconnect(code, websocket)
@@ -1071,12 +1187,18 @@ async def _dispatch_stateless(
             return _drills(*args, **kwargs), True
 
         if method_name == "search_openings":
-            return stateless_search_openings(*args, **kwargs), True
+            return (
+                await anyio.to_thread.run_sync(
+                    lambda: stateless_search_openings(*args, **kwargs)
+                )
+            ), True
 
         if method_name == "get_opening_explorer":
-            def _explore() -> dict[str, Any]:
-                return stateless_explore_openings()
-            return _explore(*args, **kwargs), True
+            return (
+                await anyio.to_thread.run_sync(
+                    lambda: stateless_explore_openings(*args, **kwargs)
+                )
+            ), True
 
         if method_name == "get_game_state":
             def _state() -> dict[str, Any]:

@@ -419,3 +419,48 @@ test("eloProfile, winProbability, and pacingDelay match expected bounds", () => 
   const lowClock = pacingDelay("rapid", 5000);
   assert.ok(lowClock >= 180 && lowClock <= 260);
 });
+
+test("post-handshake worker error recovers and next start respawns", async () => {
+  FakeWorker.instances = [];
+  FakeWorker.handler = (worker, cmd) => {
+    if (cmd === "uci") {
+      queueMicrotask(() => worker.emit("uciok"));
+    } else if (cmd === "isready") {
+      queueMicrotask(() => worker.emit("readyok"));
+    } else if (cmd.startsWith("go ")) {
+      queueMicrotask(() => {
+        worker.emit("info depth 12 multipv 3 score cp 20 nodes 10 time 1 pv e2e4");
+        worker.emit("bestmove e2e4");
+      });
+    }
+  };
+  try {
+    const client = new WasmEngineClient();
+    await client.start();
+    assert.equal(client.status, "ready");
+    const crashed = FakeWorker.instances.at(-1);
+    crashed.onerror({ message: "boom" });
+    assert.equal(crashed.terminated, true);
+    assert.equal(client.status, "error");
+    assert.equal(client.readyPromise, null);
+    assert.equal(client.worker, null);
+    assert.equal(client.current, null);
+    assert.deepEqual(client.jobs, []);
+    const before = FakeWorker.instances.length;
+    await client.start();
+    assert.equal(FakeWorker.instances.length, before + 1);
+    assert.equal(client.status, "ready");
+    await client.analyzePosition(
+      { game_id: "g", revision: 1, ply: 0, fen: START_FEN },
+      START_FEN,
+      [],
+      12,
+      3,
+    );
+    const respawned = FakeWorker.instances.at(-1);
+    assert.ok(respawned.commands.some((cmd) => cmd.includes("movetime 1200")));
+    client.dispose();
+  } finally {
+    FakeWorker.handler = null;
+  }
+});

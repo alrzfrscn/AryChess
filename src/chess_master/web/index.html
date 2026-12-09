@@ -4,6 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#080b0f" />
     <meta
       name="description"
       content="Chess Master — a precision web chess studio with Stockfish 400–3000 Elo in your browser, live evaluation, Game Review, opening explorer, and online rooms."
@@ -260,7 +261,7 @@
         <section class="board-column" aria-label="Chess table">
           <div class="room-banner" id="room-banner" hidden>
             <div class="room-banner-main">
-              <span class="room-code-chip">Room <strong id="room-code">—</strong></span>
+              <span class="room-code-chip"><span data-i18n="room.label">Room</span> <strong id="room-code">—</strong></span>
               <span class="room-status" id="room-status">Waiting for a friend…</span>
               <span class="panel-chip" id="room-seat">Spectator</span>
             </div>
@@ -1106,6 +1107,16 @@
                   <svg class="icon"><use href="#i-download" /></svg>
                   <span data-i18n="history.export_pgn">Export PGN</span>
                 </button>
+                <span class="history-archive-key">
+                  <span data-i18n="history.archive_key">Archive Key</span>
+                  <button type="button" class="btn btn-quiet btn-compact" id="btn-history-copy-key">
+                    <span data-i18n="history.archive_key_copy">Copy key</span>
+                  </button>
+                  <input type="text" id="history-archive-key-input" autocomplete="off" spellcheck="false" data-i18n-placeholder="history.archive_key_placeholder" placeholder="Paste archive key" />
+                  <button type="button" class="btn btn-quiet btn-compact" id="btn-history-restore-key">
+                    <span data-i18n="history.archive_key_restore">Restore</span>
+                  </button>
+                </span>
                 <button type="button" class="btn btn-danger btn-compact" id="btn-history-reset">
                   <svg class="icon"><use href="#i-alert" /></svg>
                   <span data-i18n="history.reset_archive">Reset archive</span>

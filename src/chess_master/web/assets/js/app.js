@@ -411,9 +411,13 @@ function renderEval(game) {
   const engine = app.engine || (game && game.engine) || null;
   const thinking = Boolean(evaluation && evaluation.thinking);
   const available = Boolean(evaluation && evaluation.available) && !isEngineOffline(engine);
+  const wasmThinking =
+    app.engineMode === "client_wasm" &&
+    Boolean(wasmEngine?.ready) &&
+    (thinking || Boolean(app.clientEvalKey));
 
-  rail.classList.toggle("is-thinking", thinking);
-  rail.classList.toggle("is-offline", !available);
+  rail.classList.toggle("is-thinking", thinking || wasmThinking);
+  rail.classList.toggle("is-offline", !available && !wasmThinking);
   rail.classList.toggle("is-mate", Boolean(evaluation && Number.isInteger(evaluation.mate)));
 
   if (!evaluation || !available) {
@@ -422,7 +426,8 @@ function renderEval(game) {
       refs.evalValue.textContent = "—";
       refs.evalValue.dataset.tone = "neutral";
     }
-    if (refs.evalPhase) refs.evalPhase.textContent = "OFF";
+    if (wasmThinking && refs.evalValue) refs.evalValue.textContent = "\u2026";
+    if (refs.evalPhase) refs.evalPhase.textContent = wasmThinking ? "\u2026" : "OFF";
     rail.title = engine && engine.note ? engine.note : t("eval.unavailable");
     return;
   }
@@ -625,13 +630,14 @@ async function maybeClientBotMove() {
     (game.room && game.room.status !== "finished") ||
     !game.engine?.bot_color ||
     game.turn !== game.engine.bot_color ||
-    game.engine.available
+    game.engine.available && shouldPollServerEngine()
   ) {
     return;
   }
   const key = `${game.game_id}|${game.revision}|${game.ply}`;
   if (app.clientBotKey === key) return;
   app.clientBotKey = key;
+  app.clientBotRetries = 0;
   app.clientBotBusy = true;
   renderPlayers(app.game, app.orientation, refs.players);
   const moves = (game.moves || []).slice(0, game.ply).map((m) => m.uci);
@@ -653,14 +659,23 @@ async function maybeClientBotMove() {
       current.ply !== game.ply ||
       current.turn !== game.engine?.bot_color
     ) {
+      if (app.clientBotKey === key) app.clientBotKey = "";
       return;
     }
+    app.clientBotBusy = false;
     const committed = await playMove(move);
     if (!committed) {
       app.clientBotKey = "";
-      window.setTimeout(() => maybeClientBotMove(), 180);
+      const retries = (app.clientBotRetries || 0) + 1;
+      app.clientBotRetries = retries;
+      if (retries <= 3) {
+        window.setTimeout(() => maybeClientBotMove(), 180 * 2 ** (retries - 1));
+      }
+    } else {
+      app.clientBotRetries = 0;
     }
   } catch (error) {
+    if (app.clientBotKey === key) app.clientBotKey = "";
     console.warn("Browser bot move failed", error);
   } finally {
     app.clientBotBusy = false;
@@ -1639,6 +1654,7 @@ async function pollEngine() {
     const result = await call("engine_poll");
     if (!result || !result.state) return;
     const state = result.state;
+    if (state.status?.state === "in_progress") app.clockZeroKey = "";
     const fingerprint = stateFingerprint(state);
     if (fingerprint !== app.stateFingerprint) {
       const previous = app.game;
@@ -1733,6 +1749,7 @@ async function refreshRoomState() {
   try {
     const state = await call("get_game_state");
     if (!state) return;
+    if (state.status?.state === "in_progress") app.clockZeroKey = "";
     const fingerprint = stateFingerprint(state);
     if (fingerprint !== app.stateFingerprint) {
       const previous = app.game;
@@ -1780,6 +1797,7 @@ function syncRoomSocket(game) {
 /** Push stream in legacy HTTP mode: poll at once when the server says state moved. */
 function startEventStream() {
   if (usesRoomWebSocket() || app.eventStreamOff) return;
+  if (app.apiInfo?.capabilities?.sse_events === false) return;
   app.eventStreamOff = subscribeEvents(() => pollSoon(20), {
     onExpired: async () => {
       app.eventStreamOff = null;
@@ -1812,8 +1830,10 @@ function startClockTicker() {
     if (!clocks.running || game.status.state !== "in_progress") return;
     if (remainingClock(clocks.active_color) > 0) return;
     const key = `${game.game_id}:${game.revision}:${game.ply}`;
-    if (app.clockZeroKey === key) return;
+    const now = Date.now();
+    if (app.clockZeroKey === key && now - (app.clockZeroCheckedAt || 0) < 250) return;
     app.clockZeroKey = key;
+    app.clockZeroCheckedAt = now;
     if (shouldPollServerEngine()) {
       pollEngine();
     } else {
@@ -2408,7 +2428,7 @@ async function bootstrap() {
       await pushAnalysisOptions();
       startEnginePolling();
     }
-    if (!usesRoomWebSocket()) {
+    if (!usesRoomWebSocket() && app.apiInfo?.capabilities?.sse_events !== false) {
       startEventStream();
     }
     startClockTicker();

@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import random
 import re
+import secrets
 import time
-import uuid
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
@@ -33,6 +33,7 @@ from chess_master.models.game import MoveRecord, PlayerInfo
 
 __all__ = [
     "GameSession",
+    "new_game_id",
     "VALID_MODES",
     "MIN_BOT_ELO",
     "MAX_BOT_ELO",
@@ -53,6 +54,10 @@ _PACE_BY_CLOCK_CATEGORY = {"bullet": "bullet", "blitz": "blitz", "rapid": "rapid
 _PLAYER_COLORS = ("white", "black", "random")
 _UCI_RE = re.compile(r"^[a-h][1-8][a-h][1-8][qrbn]?$")
 _PROMOTION_ORDER = ("q", "r", "b", "n")
+
+
+def new_game_id() -> str:
+    return secrets.token_hex(12)
 
 
 def _utc_now() -> str:
@@ -229,7 +234,7 @@ class GameSession:
         }
         self._import_meta = import_meta
         self._start_comment = start_comment
-        self._game_id = game_id or uuid.uuid4().hex[:12]
+        self._game_id = game_id or new_game_id()
         self._created_at = created_at or _utc_now()
         control = resolve_time_control(time_control)
         if clock is None and control is not None:
@@ -826,7 +831,7 @@ class GameSession:
         }
         self._headers["White"] = self._players["white"].name
         self._headers["Black"] = self._players["black"].name
-        self._game_id = uuid.uuid4().hex[:12]
+        self._game_id = new_game_id()
         self._created_at = _utc_now()
         return self.to_state()
 
@@ -846,7 +851,7 @@ class GameSession:
         self._end_board = self._root_board.copy()
         self._moves.clear()
         self._view_ply = 0
-        self._game_id = uuid.uuid4().hex[:12]
+        self._game_id = new_game_id()
         self._created_at = _utc_now()
         self._headers["Result"] = "*"
         self._import_meta = None

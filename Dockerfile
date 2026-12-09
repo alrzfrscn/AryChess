@@ -18,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     CHESS_MASTER_HOST=0.0.0.0 \
     PORT=8000 \
     CHESS_MASTER_DB_PATH=/app/state/chess_master.db \
-    CHESS_MASTER_FORWARDED_ALLOW_IPS=*
+    CHESS_MASTER_FORWARDED_ALLOW_IPS=
 
 WORKDIR /app
 
@@ -37,4 +37,4 @@ USER chess
 VOLUME ["/app/state"]
 EXPOSE 8000
 
-CMD ["sh", "-c", "exec uvicorn chess_master.bridge.asgi_app:create_public_app --factory --host \"${CHESS_MASTER_HOST:-0.0.0.0}\" --port \"${PORT:-8000}\" --workers 1 --proxy-headers --forwarded-allow-ips=\"${CHESS_MASTER_FORWARDED_ALLOW_IPS:-*}\" --timeout-keep-alive 15 --limit-concurrency 1500"]
+CMD ["sh", "-c", "PROXY=--no-proxy-headers; if [ -n \"${CHESS_MASTER_FORWARDED_ALLOW_IPS:-}\" ]; then PROXY=\"--proxy-headers --forwarded-allow-ips=$CHESS_MASTER_FORWARDED_ALLOW_IPS\"; fi; exec uvicorn chess_master.bridge.asgi_app:create_public_app --factory --host \"${CHESS_MASTER_HOST:-0.0.0.0}\" --port \"${PORT:-8000}\" --workers 1 $PROXY --ws-max-size 8192 --timeout-keep-alive 15 --limit-concurrency 1500"]

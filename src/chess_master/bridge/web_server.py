@@ -291,9 +291,19 @@ class WebAppServer:
                 origin = (self.headers.get("Origin") or "").strip()
                 host = self.headers.get("Host", "").strip().lower()
                 if origin:
-                    if origin.lower() == "null" or (
-                        host and urlparse(origin).netloc.lower() != host
-                    ):
+                    try:
+                        from chess_master.bridge.asgi_app import _origin_matches_host
+                    except Exception:  # desktop installs may lack [web] extras
+                        _origin_matches_host = None
+                    if _origin_matches_host is not None:
+                        origin_ok = _origin_matches_host(origin, host)
+                    else:
+                        origin_ok = (
+                            origin.lower() != "null"
+                            and bool(host)
+                            and urlparse(origin).netloc.lower() == host
+                        )
+                    if not origin_ok:
                         self._deny(
                             HTTPStatus.FORBIDDEN,
                             "forbidden_origin",

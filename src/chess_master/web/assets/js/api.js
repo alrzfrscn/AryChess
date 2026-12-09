@@ -61,6 +61,7 @@ function storedToken(storage, key) {
 
 /** Stable per browser; archive scoping and share links key off this. */
 export const clientId = storedToken(window.localStorage, CLIENT_KEY);
+export const clientStorageKey = CLIENT_KEY;
 /** Per tab, so two tabs never share a board. */
 export const sessionId = storedToken(window.sessionStorage, SESSION_KEY);
 
@@ -299,7 +300,7 @@ export function subscribeEvents(handler, { onExpired } = {}) {
 /**
  * Subscribe to event-driven WebSocket updates for an online room.
  * Automatically reconnects with exponential backoff (1s -> 2s -> 4s -> max 15s)
- * unless explicitly unsubscribed or closed as missing/forbidden (4404 / 4403).
+ * unless explicitly unsubscribed or closed as missing/forbidden/limited (4404 / 4403 / 4429).
  */
 export function subscribeRoom(roomId, onUpdate) {
   if (!roomId || bridge.mode !== "http" || typeof window.WebSocket !== "function") {
@@ -358,7 +359,7 @@ export function subscribeRoom(roomId, onUpdate) {
 
     socket.onclose = (event) => {
       socket = null;
-      if (closed || event?.code === 4404 || event?.code === 4403) {
+      if (closed || event?.code === 4404 || event?.code === 4403 || event?.code === 4429) {
         return;
       }
       const wait = delayMs;

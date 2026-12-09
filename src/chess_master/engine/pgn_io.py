@@ -116,8 +116,9 @@ def parse_pgn(pgn_text: str) -> PgnImport:
     if not text:
         raise InvalidPgnError("Paste a PGN to import a game.")
 
+    stream = io.StringIO(text)
     try:
-        game = chess.pgn.read_game(io.StringIO(text))
+        game = chess.pgn.read_game(stream)
     except (ValueError, KeyError, IndexError) as exc:
         raise InvalidPgnError(
             "That PGN could not be parsed.",
@@ -126,6 +127,16 @@ def parse_pgn(pgn_text: str) -> PgnImport:
 
     if game is None:
         raise InvalidPgnError("No PGN game was found in that text.")
+
+    try:
+        second = chess.pgn.read_game(stream)
+    except (ValueError, KeyError, IndexError):
+        second = None
+    if second is not None:
+        raise InvalidPgnError(
+            "Multiple games were detected in that PGN. Import one game at a time.",
+            details={"error": "multiple_games"},
+        )
 
     if game.errors:
         raise InvalidPgnError(

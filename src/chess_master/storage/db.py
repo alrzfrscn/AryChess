@@ -78,6 +78,8 @@ _REVIEW_COLUMNS = frozenset(
         "blunder_count",
         "review_preset",
         "review_signature",
+        "opening_eco",
+        "opening_name",
     }
 )
 

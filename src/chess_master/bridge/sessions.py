@@ -164,25 +164,29 @@ class SessionManager:
             if not is_valid_client_id(raw_client) or raw_client.lower() == "local":
                 raise ValueError("Invalid client id.")
         client = raw_client if is_valid_client_id(raw_client) else None
+        evicted: list[_Entry] = []
+        api: ChessMasterApi | None = None
         with self._lock:
             now = self._clock()
-            self._evict(now)
+            evicted = self._evict(now)
             entry = self._entries.get(key)
-            if entry is None:
-                return None
-            if client is not None:
-                entry.api._bind_client(client)
-            entry.last_used = now
-            self._entries.move_to_end(key)
-            return entry.api
+            if entry is not None:
+                if client is not None:
+                    entry.api._bind_client(client)
+                entry.last_used = now
+                self._entries.move_to_end(key)
+                api = entry.api
+        self._detach_entries(evicted)
+        return api
 
     def prune_expired(self) -> int:
         """Evict idle sessions past ``idle_ttl`` and return the number dropped."""
 
         with self._lock:
-            before = len(self._entries)
-            self._evict(self._clock())
-            return before - len(self._entries)
+            evicted = self._evict(self._clock())
+        count = len(evicted)
+        self._detach_entries(evicted)
+        return count
 
     def api_for(
         self,
@@ -204,32 +208,45 @@ class SessionManager:
             if not is_valid_client_id(raw_client) or raw_client.lower() == "local":
                 raise ValueError("Invalid client id.")
         client = raw_client if is_valid_client_id(raw_client) else None
+        evicted: list[_Entry] = []
+        error: str | None = None
+        api: ChessMasterApi | None = None
         with self._lock:
             now = self._clock()
-            self._evict(now)
+            evicted.extend(self._evict(now))
             entry = self._entries.get(key)
             if entry is None:
                 if not create:
-                    raise ValueError("Session not found or expired.")
-                if self._public_web and client is None:
-                    raise ValueError("Client id is required in public web mode.")
-                entry = _Entry(self._create_api(client or "local", key), now)
-                self._entries[key] = entry
-                self._evict(now)
+                    error = "Session not found or expired."
+                elif self._public_web and client is None:
+                    error = "Client id is required in public web mode."
+                else:
+                    entry = _Entry(self._create_api(client or "local", key), now)
+                    self._entries[key] = entry
+                    evicted.extend(self._evict(now))
             elif client is not None:
                 # A reload or SSE reconnect may arrive without the client header first.
                 entry.api._bind_client(client)
-            entry.last_used = now
-            self._entries.move_to_end(key)
-            return entry.api
+            if entry is not None:
+                if key in self._entries:
+                    entry.last_used = now
+                    self._entries.move_to_end(key)
+                api = entry.api
+        self._detach_entries(evicted)
+        if error is not None:
+            raise ValueError(error)
+        assert api is not None
+        return api
 
     def close(self) -> None:
         """Detach every session, then release the shared state we own."""
 
         with self._lock:
+            evicted: list[_Entry] = []
             while self._entries:
                 _, entry = self._entries.popitem(last=False)
-                self._detach(entry)
+                evicted.append(entry)
+        self._detach_entries(evicted)
         if self._owns_store:
             self._store.close()
         if self._owns_worker and self._worker is not None:
@@ -250,17 +267,26 @@ class SessionManager:
             max_games_per_client=self._max_games_per_client,
         )
 
-    def _evict(self, now: float) -> None:
+    def _evict(self, now: float) -> list[_Entry]:
+        """Pop expired/overflow entries under ``_lock``; caller detaches after."""
+        evicted: list[_Entry] = []
         if self._idle_ttl > 0:
             for key, entry in list(self._entries.items()):
                 if now - entry.last_used >= self._idle_ttl:
-                    self._drop(key)
+                    dropped = self._drop(key)
+                    if dropped is not None:
+                        evicted.append(dropped)
         while len(self._entries) > self._max_sessions:
-            self._drop(next(iter(self._entries)))
+            dropped = self._drop(next(iter(self._entries)))
+            if dropped is not None:
+                evicted.append(dropped)
+        return evicted
 
-    def _drop(self, key: str) -> None:
-        entry = self._entries.pop(key, None)
-        if entry is not None:
+    def _drop(self, key: str) -> _Entry | None:
+        return self._entries.pop(key, None)
+
+    def _detach_entries(self, entries: list[_Entry]) -> None:
+        for entry in entries:
             self._detach(entry)
 
     @staticmethod

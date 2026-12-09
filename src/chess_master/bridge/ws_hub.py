@@ -23,8 +23,10 @@ _CLOSE_TIMEOUT_SECONDS = 2.0
 class RoomHub:
     """Thread-safe / event-loop-local registry of WebSockets per room."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_per_room: int = 64, max_total: int = 2000) -> None:
         self._rooms: dict[str, set[Any]] = {}
+        self._max_per_room = max(0, int(max_per_room))
+        self._max_total = max(0, int(max_total))
 
     @staticmethod
     def _normalize_room(room_id: str) -> str:
@@ -50,13 +52,21 @@ class RoomHub:
             return 0
         return len(self._rooms.get(key, ()))
 
-    def connect(self, room_id: str, ws: Any) -> None:
-        """Subscribe an already-accepted WebSocket to ``room_id``."""
+    def connect(self, room_id: str, ws: Any) -> bool:
+        """Subscribe an already-accepted WebSocket; False when full/invalid."""
 
         key = self._normalize_room(room_id)
-        if not key:
-            return
-        self._rooms.setdefault(key, set()).add(ws)
+        if not key or ws is None:
+            return False
+        sockets = self._rooms.setdefault(key, set())
+        if ws in sockets:
+            return True
+        if len(sockets) >= self._max_per_room or self.connection_count >= self._max_total:
+            if not sockets:
+                self._rooms.pop(key, None)
+            return False
+        sockets.add(ws)
+        return True
 
     def disconnect(self, room_id: str, ws: Any) -> None:
         """Unsubscribe ``ws`` from ``room_id`` and drop empty room sets."""
@@ -109,6 +119,21 @@ class RoomHub:
         for group in self._rooms.values():
             sockets.extend(group)
         self._rooms.clear()
+        if not sockets:
+            return 0
+        results = await asyncio.gather(
+            *(self._close_one(ws, code=code, reason=reason) for ws in sockets),
+            return_exceptions=True,
+        )
+        return sum(1 for item in results if item is True)
+
+    async def close_room(
+        self, room_id: str, *, code: int = 4404, reason: str = "Room closed"
+    ) -> int:
+        key = self._normalize_room(room_id)
+        if not key:
+            return 0
+        sockets = tuple(self._rooms.pop(key, ()))
         if not sockets:
             return 0
         results = await asyncio.gather(

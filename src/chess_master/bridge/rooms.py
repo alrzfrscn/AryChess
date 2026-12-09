@@ -8,11 +8,14 @@ game read or write so two tabs never mutate the same session at once.
 
 from __future__ import annotations
 
+import logging
 import secrets
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from chess_master.engine.errors import InvalidInputError
 from chess_master.engine.game import GameSession
@@ -114,11 +117,13 @@ class RoomManager:
         clock: Any = time.monotonic,
         idle_ttl: float = DEFAULT_IDLE_TTL,
         max_rooms: int = DEFAULT_MAX_ROOMS,
+        on_prune: Callable[[Room], None] | None = None,
     ) -> None:
         self.lock = threading.RLock()
         self._clock = clock
         self._idle_ttl = float(idle_ttl)
         self._max_rooms = max(1, int(max_rooms))
+        self._on_prune = on_prune
         self._rooms: dict[str, Room] = {}
 
     def create_room(
@@ -130,26 +135,34 @@ class RoomManager:
     ) -> Room:
         if options is not None and not isinstance(options, Mapping):
             raise InvalidInputError("Room options must be an object.")
+        pruned: list[Room] = []
+        error: Exception | None = None
+        room: Room | None = None
         with self.lock:
             now = self._clock()
-            self._prune(now)
+            pruned = self._prune(now)
             if len(self._rooms) >= self._max_rooms:
-                raise InvalidInputError(
+                error = InvalidInputError(
                     "Server room capacity reached. Please try again shortly."
                 )
-            session = GameSession.new_game("online", options)
-            if session.clock is not None:
-                # The clock runs only once both players are seated.
-                session.clock.stop()
-            room = Room(
-                self._new_code(),
-                session,
-                str(client_id),
-                now,
-                host_session=str(session_id) if session_id else None,
-            )
-            self._rooms[room.room_id] = room
-            return room
+            else:
+                session = GameSession.new_game("online", options)
+                if session.clock is not None:
+                    # The clock runs only once both players are seated.
+                    session.clock.stop()
+                room = Room(
+                    self._new_code(),
+                    session,
+                    str(client_id),
+                    now,
+                    host_session=str(session_id) if session_id else None,
+                )
+                self._rooms[room.room_id] = room
+        self._notify_pruned(pruned)
+        if error is not None:
+            raise error
+        assert room is not None
+        return room
 
     def join_room(
         self, room_id: Any, client_id: str, *, session_id: str | None = None
@@ -157,25 +170,33 @@ class RoomManager:
         if not isinstance(room_id, str) or not room_id.strip():
             raise InvalidInputError("Enter a room code to join.")
         code = room_id.strip().lower()
+        pruned: list[Room] = []
+        room: Room | None = None
+        missing = False
         with self.lock:
             now = self._clock()
-            self._prune(now)
+            pruned = self._prune(now)
             room = self._rooms.get(code)
             if room is None:
-                raise InvalidInputError(
-                    "That room was not found or has expired.",
-                    details={"room_id": code},
-                )
-            client = str(client_id)
-            tab = str(session_id) if session_id else None
-            if room.seat_for(client, tab) is None and room.black_client is None:
-                room.black_client = client
-                room.black_session = tab
-                if room.session.clock is not None:
-                    room.session.clock.start()
-            # A returning seated client keeps its seat; anyone else spectates.
-            room.updated_at = now
-            return room
+                missing = True
+            else:
+                client = str(client_id)
+                tab = str(session_id) if session_id else None
+                if room.seat_for(client, tab) is None and room.black_client is None:
+                    room.black_client = client
+                    room.black_session = tab
+                    if room.session.clock is not None:
+                        room.session.clock.start()
+                # A returning seated client keeps its seat; anyone else spectates.
+                room.updated_at = now
+        self._notify_pruned(pruned)
+        if missing:
+            raise InvalidInputError(
+                "That room was not found or has expired.",
+                details={"room_id": code},
+            )
+        assert room is not None
+        return room
 
     def get_room(self, room_id: str | None) -> Room | None:
         if not room_id:
@@ -194,10 +215,22 @@ class RoomManager:
     def prune_expired(self) -> int:
         """Evict rooms that have been idle past ``idle_ttl``."""
 
+        return len(self.prune_expired_rooms())
+
+    def prune_expired_rooms(self) -> list[Room]:
         with self.lock:
-            before = len(self._rooms)
-            self._prune(self._clock())
-            return before - len(self._rooms)
+            pruned = self._prune(self._clock())
+        self._notify_pruned(pruned)
+        return pruned
+
+    def _notify_pruned(self, rooms: list[Room]) -> None:
+        if self._on_prune is None:
+            return
+        for room in rooms:
+            try:
+                self._on_prune(room)
+            except Exception:
+                logger.debug("Could not archive pruned room %s", room.room_id, exc_info=True)
 
     def touch(self, room: Room) -> None:
         with self.lock:
@@ -232,9 +265,13 @@ class RoomManager:
             if code not in self._rooms:
                 return code
 
-    def _prune(self, now: float) -> None:
+    def _prune(self, now: float) -> list[Room]:
         if self._idle_ttl <= 0:
-            return
+            return []
+        pruned: list[Room] = []
         for code, room in list(self._rooms.items()):
             if now - room.updated_at >= self._idle_ttl:
-                self._rooms.pop(code, None)
+                popped = self._rooms.pop(code, None)
+                if popped is not None:
+                    pruned.append(popped)
+        return pruned

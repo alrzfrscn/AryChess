@@ -40,6 +40,8 @@ export const app = {
   clientEvalKey: "",
   clientBotKey: "",
   clientBotBusy: false,
+  clientBotRetries: 0,
+  clockZeroCheckedAt: 0,
 };
 
 export function setGame(game) {

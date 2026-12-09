@@ -827,10 +827,10 @@ export class ReviewPanel {
     if (next) next.disabled = state.index >= state.total;
     if (this.refs.pvPlay) {
       this.refs.pvPlay.textContent = this.preview.playing
-        ? "Pause Line"
+        ? t("review.pv_pause")
         : state.index >= state.total
-          ? "Replay Line"
-          : "Play Line";
+          ? t("review.pv_replay")
+          : t("review.pv_play");
     }
   }
 
@@ -998,12 +998,12 @@ export class ReviewPanel {
     const move = this.moveAtPly(ply);
     if (!this.canRetry(move)) {
       toast({
-        title: "No retry for this ply",
+        title: t("review.retry_none_title"),
         description: move?.is_book
-          ? "Book moves are not mistakes."
+          ? t("review.retry_book")
           : move?.best_move?.is_played
-            ? "You already played the engine's best move."
-            : "This move has no stored alternative.",
+            ? t("review.retry_best")
+            : t("review.retry_none"),
         kind: "info",
         duration: 2800,
       });
@@ -2080,7 +2080,7 @@ export class ReviewPanel {
       this.render();
       this.onSceneChange();
       toast({
-        title: "Review complete",
+        title: t("review.complete_toast"),
         description: `${total} position${total === 1 ? "" : "s"} graded by the browser engine.`,
         kind: "success",
       });

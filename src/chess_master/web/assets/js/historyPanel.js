@@ -1,6 +1,6 @@
 /** Local archive dashboard: KPI strip, performance trend, filters and actions. */
 
-import { bridgeMode, call, errorMessage, getJson, shareGameUrl } from "./api.js";
+import { bridgeMode, call, clientId, clientStorageKey, errorMessage, getJson, shareGameUrl } from "./api.js";
 import { getLang, t, translateColor, translateErrorMessage } from "./i18n.js";
 import { app } from "./state.js";
 import { askConfirm, copyText, downloadText, el, svgEl, toast } from "./ui.js";
@@ -100,6 +100,9 @@ export class HistoryPanel {
       copyPath: document.getElementById("btn-history-copy-path"),
       exportAll: document.getElementById("btn-history-export"),
       reset: document.getElementById("btn-history-reset"),
+      archiveKeyInput: document.getElementById("history-archive-key-input"),
+      copyKey: document.getElementById("btn-history-copy-key"),
+      restoreKey: document.getElementById("btn-history-restore-key"),
       confirm: document.getElementById("confirm-dialog"),
       navCount: document.getElementById("history-nav-count"),
       tabCount: document.getElementById("history-tab-count"),
@@ -145,6 +148,8 @@ export class HistoryPanel {
     });
 
     this.refs.copyPath?.addEventListener("click", () => this.copyPath());
+    this.refs.copyKey?.addEventListener("click", () => this.copyArchiveKey());
+    this.refs.restoreKey?.addEventListener("click", () => this.restoreArchiveKey());
     this.refs.exportAll?.addEventListener("click", () => this.exportAll());
     this.refs.reset?.addEventListener("click", () => this.reset());
   }
@@ -587,6 +592,34 @@ export class HistoryPanel {
     } finally {
       this.busy = false;
     }
+  }
+
+  currentArchiveKey() {
+    try { return window.localStorage.getItem(clientStorageKey) || clientId || ""; }
+    catch { return clientId || ""; }
+  }
+
+  async copyArchiveKey() {
+    const key = this.currentArchiveKey();
+    if (!key) return;
+    const copied = await copyText(key);
+    this.notify({
+      title: copied ? t("history.archive_key_copied") : t("import.copy_unavailable"),
+      description: copied ? key : t("import.manual_copy"),
+      kind: copied ? "success" : "warning",
+    });
+  }
+
+  restoreArchiveKey() {
+    const raw = (this.refs.archiveKeyInput?.value || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(raw) || raw === "local") {
+      this.notify({ title: t("history.archive_key_invalid"), kind: "error" });
+      return;
+    }
+    try { window.localStorage.setItem(clientStorageKey, raw); }
+    catch { this.notify({ title: t("history.archive_key_invalid"), kind: "error" }); return; }
+    this.notify({ title: t("history.archive_key_saved"), kind: "success" });
+    window.setTimeout(() => window.location.reload(), 350);
   }
 
   async copyPath() {
