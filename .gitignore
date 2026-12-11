@@ -10,6 +10,9 @@ dist/
 # Node / frontend tooling
 node_modules/
 
+# Local environment (host-specific compose settings, secrets)
+.env
+
 # Local tooling and captures
 .openchamber/
 bin/
