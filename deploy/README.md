@@ -17,6 +17,16 @@ mkdir -p state
 sudo chown -R 1000:1000 state
 ```
 
+The database lives in the `./state` bind mount, so it sits outside the image and is git-ignored: `git pull`, image rebuilds and container restarts never touch it. To keep it outside the checkout too (survives a re-clone or `git clean -x`), set `ARYCHESS_DATA_DIR` in `.env` and move existing data once, with the app stopped:
+
+```bash
+sudo mkdir -p /var/lib/arychess && sudo chown 1000:1000 /var/lib/arychess
+echo 'ARYCHESS_DATA_DIR=/var/lib/arychess' >> .env
+sudo docker compose -f docker-compose.vps.yml stop arychess
+sudo mv state/* /var/lib/arychess/
+sudo docker compose -f docker-compose.vps.yml up -d
+```
+
 Launch the production stack (`arychess` on an internal Docker network + `caddy` handling TLS, HTTP/3, compression, and `/assets/*` static offloading):
 
 ```bash
