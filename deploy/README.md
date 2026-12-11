@@ -74,7 +74,53 @@ docker compose -f docker-compose.prod.yml exec arychess \
   python -c "import sqlite3; src=sqlite3.connect('/app/state/arychess.db'); dst=sqlite3.connect('/app/state/arychess.backup.db'); src.backup(dst); dst.close(); src.close()"
 ```
 
-## 6. Nginx Alternative
+## 6. Existing Host Caddy (Multi-Site VPS)
+
+If the server already runs Caddy as a systemd service and hosts other sites, do **not** use `docker-compose.prod.yml` (it starts a second Caddy that fights for ports 80/443). Use the app-only `docker-compose.vps.yml` at the repo root, which publishes the app on loopback only and lets the host Caddy proxy to it:
+
+```bash
+git clone --depth 1 https://github.com/alrzfrscn/AryChess.git /home/ubuntu/apps/arychess
+cd /home/ubuntu/apps/arychess
+mkdir -p state && sudo chown -R 1000:1000 state
+sudo docker compose -f docker-compose.vps.yml up -d --build
+curl -fsS http://127.0.0.1:8000/api/health
+```
+
+Then append the site blocks to `/etc/caddy/Caddyfile` (back it up first) and reload:
+
+```caddyfile
+www.arychess.ir {
+	tls {
+		acme disable_tlsalpn_challenge
+	}
+	redir https://arychess.ir{uri} permanent
+}
+
+arychess.ir {
+	tls {
+		acme disable_tlsalpn_challenge
+	}
+	encode zstd gzip
+	log {
+		output stdout
+		format json
+	}
+	reverse_proxy 127.0.0.1:8000 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+```
+
+```bash
+sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak.$(date +%F-%H%M%S)
+sudo caddy fmt --overwrite /etc/caddy/Caddyfile   # optional
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+Keep DNS records **DNS only** in Cloudflare (grey cloud) and SSL/TLS mode `Full (strict)`; Caddy issues and renews the origin Let's Encrypt certificate itself.
+
+## 7. Nginx Alternative
 
 If you already terminate TLS with Nginx on the host instead of Caddy:
 
@@ -82,7 +128,7 @@ If you already terminate TLS with Nginx on the host instead of Caddy:
 2. Copy `src/arychess/web` to `/srv/web` (or point `root` in `deploy/nginx.conf` to your checkout's `src/arychess/web` directory).
 3. Install `deploy/nginx.conf` into `/etc/nginx/conf.d/arychess.conf`, update `server_name` and TLS paths, then run `sudo nginx -t && sudo systemctl reload nginx`.
 
-## 7. Optional Cloudflare Setup
+## 8. Optional Cloudflare Setup
 
 If placing Cloudflare in front of your VPS:
 
