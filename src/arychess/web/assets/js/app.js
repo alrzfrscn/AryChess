@@ -1,6 +1,6 @@
 /** Application entry point: bridge boot, state rendering, input routing. */
 
-import { call, connect, detailLines, errorMessage, requestedGameId, requestedRoomId, shareRoomUrl, subscribeEvents, subscribeRoom } from "./api.js";
+import { bridgeMode, call, connect, detailLines, errorMessage, requestedGameId, requestedRoomId, shareRoomUrl, subscribeEvents, subscribeRoom } from "./api.js";
 import { BoardController } from "./board.js";
 import { EditorPanel } from "./editorPanel.js";
 import { OpeningExplorer } from "./explorer.js";
@@ -25,7 +25,10 @@ import {
   app,
   canHumanMove,
   executeNavigate,
+  flushPendingNavigateSync,
   modeTitle,
+  scheduleNavigateSync,
+  shouldApplyPolledState,
   resultLabel,
   resultTone,
   sessionEvent,
@@ -721,7 +724,7 @@ function syncArrows() {
   board.setEngineArrow(evaluation.best_move);
 }
 
-function applyState(state, { autoOrient = false } = {}) {
+function applyState(state, { autoOrient = false, local = false } = {}) {
   if (!state) return;
   const previous = app.game;
   const gameChanged = previous?.game_id !== state.game_id;
@@ -757,8 +760,35 @@ function applyState(state, { autoOrient = false } = {}) {
   if (gameChanged && (state.source === "pgn" || state.status?.state !== "in_progress")) {
   }
   app.stateFingerprint = stateFingerprint(state);
+  if (!local) {
+    app.syncedPly = state.ply;
+    app.syncedGameId = state.game_id;
+  }
   scheduleClientAnalysis();
   maybeClientBotMove();
+}
+
+function navigateSyncDeps() {
+  return {
+    callNavigate: (target) => call("navigate_ply", target),
+    debounceMs: bridgeMode() === "native" ? 80 : 250,
+    onSyncedState: (state, { matches }) => {
+      if (matches) {
+        applyState(state);
+      } else {
+        // User scrubbed further while this sync was in flight: keep the
+        // local ply, only adopt the server revision/fingerprint.
+        if (app.game) app.game.revision = state.revision;
+        app.stateFingerprint = stateFingerprint(state);
+      }
+    },
+    onError: (error) => console.warn("Navigate sync failed", error),
+  };
+}
+
+/** Flush a pending local navigation to the server before server-truth actions. */
+async function ensureServerPlySynced() {
+  return flushPendingNavigateSync(app, navigateSyncDeps());
 }
 
 function renderHeader(game) {
@@ -899,6 +929,7 @@ async function playMove(uci) {
   board?.clearArrows();
   let applied = false;
   try {
+    await ensureServerPlySynced();
     const state = await call("make_move", uci);
     app.busy = false;
     if (state) {
@@ -920,7 +951,8 @@ async function playMove(uci) {
   } catch (error) {
     app.busy = false;
     if (previous) {
-      applyState(previous);
+      // Local restore must not mark an unsynced ply as server-synced.
+      applyState(previous, { local: true });
       applied = true;
     }
     toast({
@@ -984,6 +1016,8 @@ async function navigateTo(index) {
     clearArrows: () => board?.clearArrows(),
     callNavigate: (target) => call("navigate_ply", target),
     applyState: (state) => applyState(state),
+    applyLocalState: (state) => applyState(state, { local: true }),
+    onScheduleSync: () => scheduleNavigateSync(app, navigateSyncDeps()),
     onAfterNavigate: (state) => {
       if (state.last_move) sound.move(state.last_move);
       pollSoon(60);
@@ -1657,7 +1691,7 @@ async function pollEngine() {
     const state = result.state;
     if (state.status?.state === "in_progress") app.clockZeroKey = "";
     const fingerprint = stateFingerprint(state);
-    if (fingerprint !== app.stateFingerprint) {
+    if (fingerprint !== app.stateFingerprint && shouldApplyPolledState(app.game, state, app)) {
       const previous = app.game;
       applyState(state);
       if (result.moved) {
@@ -1752,7 +1786,7 @@ async function refreshRoomState() {
     if (!state) return;
     if (state.status?.state === "in_progress") app.clockZeroKey = "";
     const fingerprint = stateFingerprint(state);
-    if (fingerprint !== app.stateFingerprint) {
+    if (fingerprint !== app.stateFingerprint && shouldApplyPolledState(app.game, state, app)) {
       const previous = app.game;
       applyState(state);
       if (
@@ -1999,6 +2033,7 @@ function wireShell() {
       if (name === "history") historyPanel?.refresh();
       if (name === "scout") scoutPanel?.refresh({ silent: true });
       if (name === "training") trainingExplorer?.refresh();
+      if (name === "moves") explorer?.refreshIfDirty();
       renderReviewCta(app.game);
     },
   });
@@ -2013,6 +2048,7 @@ function wireShell() {
   });
 
   panel = new ImportPanel({
+    onBeforeExport: () => ensureServerPlySynced(),
     onGameChanged: (state) => {
       clearUrlParams("game", "room");
       applyState(state);
@@ -2079,6 +2115,7 @@ function wireShell() {
   }
 
   reviewPanel = new ReviewPanel({
+    onBeforeExport: () => ensureServerPlySynced(),
     wasm: clientEngine(),
     isClientEngine: () => app.engineMode === "client_wasm",
     onNavigate: (ply) => navigateTo(ply),

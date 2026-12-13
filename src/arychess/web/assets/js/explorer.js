@@ -24,6 +24,9 @@ export class OpeningExplorer {
     this.token = 0;
     this.data = null;
     this.searchToken = 0;
+    this.dirty = false;
+    this.refreshTimer = null;
+    this.debounceMs = this.debounceMs ?? 250;
 
     const id = (key, fallback) => document.getElementById(ids[key] || fallback);
     this.refs = {
@@ -52,6 +55,7 @@ export class OpeningExplorer {
       const expanded = this.refs.toggle.getAttribute("aria-expanded") !== "false";
       this.refs.toggle.setAttribute("aria-expanded", String(!expanded));
       if (this.refs.body) this.refs.body.hidden = expanded;
+      if (!expanded) this.refreshIfDirty();
     });
 
     this.refs.continuations?.addEventListener("click", (event) => {
@@ -114,13 +118,50 @@ export class OpeningExplorer {
     this.onClearArrow();
   }
 
+  isVisible() {
+    if (this.refs.body?.hidden) return false;
+    if (this.standalone) return true;
+    if (typeof document !== "undefined" && document.getElementById("panel-moves")?.hidden) return false;
+    if (app.activeTab && app.activeTab !== "moves") return false;
+    return true;
+  }
+
+  cancelPendingRefresh() {
+    if (this.refreshTimer != null) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = null;
+    }
+  }
+
+  scheduleRefresh() {
+    this.cancelPendingRefresh();
+    if (!this.isVisible()) {
+      this.dirty = true;
+      return;
+    }
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      if (!this.isVisible()) {
+        this.dirty = true;
+        return;
+      }
+      void this.refresh();
+    }, this.debounceMs ?? 250);
+  }
+
+  refreshIfDirty() {
+    if (!this.dirty || !this.isVisible()) return;
+    this.cancelPendingRefresh();
+    void this.refresh();
+  }
+
   setGame(game) {
     this.game = game;
     if (this.standalone) return;
     const key = game ? `${game.game_id}:${game.ply}` : "";
     if (key === this.key) return;
     this.key = key;
-    this.refresh();
+    this.scheduleRefresh();
   }
 
   usesStatelessGet() {
@@ -128,6 +169,12 @@ export class OpeningExplorer {
   }
 
   async refresh() {
+    if (!this.standalone && !this.isVisible()) {
+      this.dirty = true;
+      return;
+    }
+    this.dirty = false;
+    this.cancelPendingRefresh();
     const token = ++this.token;
     try {
       let data;

@@ -27,9 +27,10 @@ function formatCopy(format) {
 }
 
 export class ImportPanel {
-  constructor({ onGameChanged, onTabRequested, notify = toast } = {}) {
+  constructor({ onGameChanged, onTabRequested, onBeforeExport, notify = toast } = {}) {
     this.onGameChanged = onGameChanged || (() => {});
     this.onTabRequested = onTabRequested || (() => {});
+    this.onBeforeExport = onBeforeExport || null;
     this.notify = notify;
     this.format = "pgn";
     this.samples = [];
@@ -151,6 +152,7 @@ export class ImportPanel {
     if (!this.exportArea) return;
     const sequence = ++this.exportSeq;
     try {
+      if (this.onBeforeExport) await this.onBeforeExport();
       const data = await call("export_pgn");
       if (sequence !== this.exportSeq) return;
       this.exportArea.value = data.pgn || "";

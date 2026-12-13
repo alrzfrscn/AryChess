@@ -150,7 +150,8 @@ function gameLineKey(game) {
 }
 
 export class ReviewPanel {
-  constructor({ onNavigate, onPreview, onSceneChange, onRetryChange, wasm = null, isClientEngine = () => false } = {}) {
+  constructor({ onNavigate, onPreview, onSceneChange, onRetryChange, onBeforeExport, wasm = null, isClientEngine = () => false } = {}) {
+    this.onBeforeExport = onBeforeExport || null;
     this.onNavigate = onNavigate || (() => {});
     this.onPreview = onPreview || (() => {});
     this.onSceneChange = onSceneChange || (() => {});
@@ -1348,6 +1349,7 @@ export class ReviewPanel {
     if (!gameId) return;
     if (bridgeMode() === "native") {
       try {
+        if (this.onBeforeExport) await this.onBeforeExport();
         const payload = await call("export_pgn");
         const text = (payload && payload.pgn) || this.game?.fen || "";
         const copied = await copyText(text);

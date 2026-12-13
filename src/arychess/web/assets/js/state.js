@@ -42,6 +42,10 @@ export const app = {
   clientBotBusy: false,
   clientBotRetries: 0,
   clockZeroCheckedAt: 0,
+  syncedPly: null,
+  syncedGameId: null,
+  navSyncTimer: null,
+  navSyncPromise: null,
 };
 
 export function setGame(game) {
@@ -267,10 +271,224 @@ export function exportFilename(game) {
   return `${clean(white) || "White"}-vs-${clean(black) || "Black"}-${stamp}.pgn`;
 }
 
+const PIECE_VALUES = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+export function roomNavigationBlocked(game) {
+  return Boolean(game?.room && game.room.status !== "finished");
+}
+
+function materialForPly(fen, moves, target) {
+  const totals = { white: 0, black: 0 };
+  const placement = String(fen || "").split(" ")[0] || "";
+  for (const ch of placement) {
+    if (ch === "/" || /\d/.test(ch)) continue;
+    const type = ch.toLowerCase();
+    const value = PIECE_VALUES[type] || 0;
+    if (ch === ch.toUpperCase()) totals.white += value;
+    else totals.black += value;
+  }
+  const captured = { white: [], black: [] };
+  for (const rec of (moves || []).slice(0, target)) {
+    if (rec?.captured && captured[rec.color]) captured[rec.color].push(rec.captured);
+  }
+  const byValue = (a, b) => (PIECE_VALUES[a] || 0) - (PIECE_VALUES[b] || 0);
+  captured.white.sort(byValue);
+  captured.black.sort(byValue);
+  const advantage = totals.white - totals.black;
+  return {
+    white: { total: totals.white, captured: captured.white },
+    black: { total: totals.black, captured: captured.black },
+    advantage,
+    leader: advantage > 0 ? "white" : advantage < 0 ? "black" : null,
+  };
+}
+
 /**
- * Pure async coordinator for history navigation. Clears `appState.navigating`
- * before `applyState` runs so `renderAll()` unlocks Chessground cleanly, and
- * re-renders in `finally` if navigation throws or returns empty state.
+ * Exact client-side view of `game` at `targetPly`, or null when the game
+ * payload lacks start_fen/moves/fen_after (caller falls back to the server).
+ * Mirrors GameSession.to_state()/status() + material_summary.
+ */
+export function projectGameAtPly(game, targetPly) {
+  if (!game || !Array.isArray(game.moves) || !game.start_fen) return null;
+  const total = Number.isInteger(game.total_plies) ? game.total_plies : game.moves.length;
+  const target = Math.max(0, Math.min(game.moves.length, Number(targetPly)));
+  if (!Number.isFinite(target)) return null;
+  if (target > 0 && !game.moves[target - 1]?.fen_after) return null;
+
+  const fen = target === 0 ? game.start_fen : game.moves[target - 1].fen_after;
+  const parts = String(fen).split(" ");
+  let check = false;
+  let checkSquare = null;
+  let viewedTerminal = false;
+  try {
+    const chess = new Chess(fen);
+    check = chess.isCheck();
+    if (check) checkSquare = chess.findPiece({ type: "k", color: chess.turn() })[0] || null;
+    viewedTerminal =
+      chess.isCheckmate() || chess.isStalemate() || chess.isInsufficientMaterial() || chess.isDrawByFiftyMoves();
+  } catch {
+    check = false;
+    checkSquare = null;
+  }
+
+  const rec = target > 0 ? game.moves[target - 1] : null;
+  const token = { game_id: game.game_id, revision: game.revision, ply: target, fen };
+  const oldToken = game.evaluation?.token;
+  const tokenFresh =
+    oldToken &&
+    oldToken.game_id === token.game_id &&
+    oldToken.revision === token.revision &&
+    oldToken.ply === token.ply &&
+    oldToken.fen === token.fen;
+  const evaluation = tokenFresh
+    ? game.evaluation
+    : {
+        ...(game.evaluation || {}),
+        available: false,
+        thinking: false,
+        depth: 0,
+        multipv: 0,
+        score_cp: null,
+        mate: null,
+        score_text: null,
+        win_prob_white: 50,
+        best_move: null,
+        pv: [],
+        pv_san: [],
+        lines: [],
+        cached: false,
+        updated_at: null,
+        token,
+      };
+
+  return {
+    ...game,
+    ply: target,
+    fen,
+    turn: parts[1] === "b" ? "black" : "white",
+    move_number: parseInt(parts[5], 10) || game.move_number || 1,
+    last_move: rec
+      ? {
+          ply: rec.ply ?? target,
+          move_number: rec.move_number,
+          color: rec.color,
+          san: rec.san,
+          uci: rec.uci,
+          from: rec.from,
+          to: rec.to,
+        }
+      : null,
+    can_prev: target > 0,
+    can_next: target < total,
+    is_viewing_live: target === total,
+    status: { ...(game.status || {}), check, check_square: checkSquare },
+    branch_available:
+      !game.room && target < total && game.status?.state !== "timeout" && !viewedTerminal,
+    material: materialForPly(fen, game.moves, target),
+    evaluation,
+  };
+}
+
+function cancelNavigateSyncTimer(appState, deps = {}) {
+  if (appState?.navSyncTimer == null) return;
+  (deps.clearTimeoutFn || clearTimeout)(appState.navSyncTimer);
+  appState.navSyncTimer = null;
+}
+
+function isSynced(appState) {
+  const game = appState?.game;
+  return Boolean(
+    game && appState.syncedGameId === game.game_id && appState.syncedPly === game.ply,
+  );
+}
+
+async function performNavigateSync(appState, deps = {}, { propagate = false } = {}) {
+  cancelNavigateSyncTimer(appState, deps);
+  if (!appState?.game || roomNavigationBlocked(appState.game)) return false;
+  if (isSynced(appState)) return true;
+  if (appState.navSyncPromise) {
+    try {
+      await appState.navSyncPromise;
+    } catch {
+      /* the originating caller handled it */
+    }
+    if (!appState.game || roomNavigationBlocked(appState.game)) return false;
+    if (isSynced(appState)) return true;
+  }
+  const callNavigate = deps.callNavigate;
+  if (!callNavigate) return false;
+  const sentGameId = appState.game.game_id;
+  const sentTotal = appState.game.total_plies ?? appState.game.moves?.length;
+  const sentPly = appState.game.ply;
+
+  const run = (async () => {
+    const state = await callNavigate(sentPly);
+    if (!state) return false;
+    const current = appState.game;
+    if (!current || current.game_id !== sentGameId) return false;
+    const currentTotal = current.total_plies ?? current.moves?.length;
+    if (currentTotal !== sentTotal) return false;
+    appState.syncedPly = state.ply;
+    appState.syncedGameId = state.game_id;
+    const matches = current.ply === sentPly;
+    if (deps.onSyncedState) deps.onSyncedState(state, { matches, sentPly });
+    else if (matches) deps.applyState?.(state);
+    else if (current) current.revision = state.revision;
+    return true;
+  })();
+  appState.navSyncPromise = run;
+  try {
+    return await run;
+  } catch (error) {
+    if (propagate) throw error;
+    if (deps.onError) deps.onError(error);
+    else console.warn("Navigate sync failed", error);
+    return false;
+  } finally {
+    if (appState.navSyncPromise === run) appState.navSyncPromise = null;
+  }
+}
+
+/** Debounce a background navigate_ply sync; reads the latest ply when it fires. */
+export function scheduleNavigateSync(appState, deps = {}) {
+  cancelNavigateSyncTimer(appState, deps);
+  if (!appState?.game || roomNavigationBlocked(appState.game)) return false;
+  const setTimeoutFn = deps.setTimeoutFn || setTimeout;
+  appState.navSyncTimer = setTimeoutFn(() => {
+    appState.navSyncTimer = null;
+    void performNavigateSync(appState, deps);
+  }, deps.debounceMs ?? 250);
+  return true;
+}
+
+/** Cancel any pending debounce and sync the viewed ply now (propagates errors). */
+export async function flushPendingNavigateSync(appState, deps = {}) {
+  return performNavigateSync(appState, deps, { propagate: true });
+}
+
+/**
+ * Whether a polled server state may replace the local view. While a local
+ * navigation is unsynced, only substantive changes (new game / more plies /
+ * status / room) may override it; otherwise the poll is stale.
+ */
+export function shouldApplyPolledState(current, incoming, syncState) {
+  if (!current || !incoming) return true;
+  if (incoming.game_id !== current.game_id) return true;
+  if (syncState?.syncedGameId === current.game_id && syncState?.syncedPly === current.ply) return true;
+  if (syncState?.syncedPly == null && !syncState?.syncedGameId) return true;
+  const roomKey = (g) => (g?.room ? [g.room.room_id, g.room.status, g.room.seat].join("|") : "");
+  return (
+    incoming.total_plies !== current.total_plies ||
+    incoming.status?.state !== current.status?.state ||
+    roomKey(incoming) !== roomKey(current)
+  );
+}
+
+/**
+ * History navigation coordinator. Projectable games render locally at once
+ * (never dropped while a background sync is in flight) and sync debounced;
+ * others keep the legacy awaited server round-trip, clearing
+ * `appState.navigating` before `applyState` so the board unlocks cleanly.
  */
 export async function executeNavigate({
   appState,
@@ -280,28 +498,77 @@ export async function executeNavigate({
   clearArrows,
   callNavigate,
   applyState,
+  applyLocalState,
   onAfterNavigate,
+  onScheduleSync,
+  syncDeps,
+  debounceMs,
   onError,
   onRender,
   onFlushQueue,
 }) {
-  if (!appState?.game || appState.busy || appState.navigating || appState.pendingPromotion) {
+  if (!appState?.game || appState.busy || appState.pendingPromotion) {
     return false;
   }
   if (isRetrying?.()) return false;
-  const total = appState.game.total_plies;
+  if (roomNavigationBlocked(appState.game)) return false;
+  const total = appState.game.total_plies ?? appState.game.moves?.length ?? 0;
   const target = Math.max(0, Math.min(total, Number(index)));
   if (!Number.isFinite(target) || target === appState.game.ply) return false;
 
   clearPreview?.();
-  appState.navigating = true;
   clearArrows?.();
+
+  let projected = null;
+  try {
+    projected = projectGameAtPly(appState.game, target);
+  } catch {
+    projected = null;
+  }
+  if (projected) {
+    appState.navigating = false;
+    let applied = false;
+    try {
+      (applyLocalState || applyState)?.(projected);
+      applied = true;
+    } catch (error) {
+      onError?.(error);
+      return false;
+    } finally {
+      appState.navigating = false;
+      if (!applied && appState.game) onRender?.();
+      onFlushQueue?.();
+    }
+    onAfterNavigate?.(projected);
+    if (onScheduleSync) onScheduleSync(target);
+    else if (callNavigate || syncDeps) {
+      scheduleNavigateSync(appState, {
+        debounceMs: debounceMs ?? 250,
+        ...(syncDeps || {}),
+        callNavigate: syncDeps?.callNavigate || callNavigate,
+        applyState,
+        onSyncedState:
+          syncDeps?.onSyncedState ||
+          ((state, info) => {
+            if (info.matches) applyState?.(state);
+            else if (appState.game) appState.game.revision = state.revision;
+          }),
+      });
+    }
+    return true;
+  }
+
+  // Legacy server path only: never overlap two awaited round-trips.
+  if (appState.navigating) return false;
+  appState.navigating = true;
   let applied = false;
   try {
     const state = await callNavigate(target);
     appState.navigating = false;
     if (state) {
       applyState(state);
+      appState.syncedPly = state.ply;
+      appState.syncedGameId = state.game_id;
       applied = true;
       onAfterNavigate?.(state);
       return true;
