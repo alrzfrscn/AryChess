@@ -242,8 +242,8 @@
             <button type="button" class="nav-item" data-open-tab="scout">
               <span class="nav-icon"><svg class="icon"><use href="#i-globe" /></svg></span>
               <span class="nav-copy">
-                <span class="nav-label" data-i18n="nav.scout">Chess.com / Lichess</span>
-                <span class="nav-sub" data-i18n="nav.scout_sub">Scout &amp; monitor</span>
+                <span class="nav-label" data-i18n="nav.scout">Import Online</span>
+                <span class="nav-sub" data-i18n="nav.scout_sub">Chess.com · Lichess</span>
               </span>
               <span class="nav-tail">
                 <span class="nav-badge nav-badge-count" id="scout-nav-count">0</span>
@@ -618,8 +618,8 @@
             </div>
             <div class="panel-head">
               <div>
-                <p class="eyebrow" data-i18n="scout.eyebrow">Player Scout</p>
-                <h2 id="scout-panel-title" data-i18n="scout.title">Chess.com &amp; Lichess</h2>
+                <p class="eyebrow" data-i18n="scout.eyebrow">Chess.com · Lichess</p>
+                <h2 id="scout-panel-title" data-i18n="scout.title">Import Online</h2>
               </div>
               <span class="panel-chip panel-chip-warm" id="scout-state-chip" data-i18n="scout.chip_idle">Online</span>
             </div>
@@ -695,159 +695,212 @@
             </div>
 
             <div class="scout-monitor" id="scout-monitor" hidden>
-              <section class="scout-profile-card" aria-label="Tracked player profile">
-                <div class="scout-profile-top">
-                  <div class="avatar scout-avatar" id="scout-avatar">P</div>
-                  <div class="scout-profile-copy">
-                    <div class="scout-profile-name-row">
-                      <span class="player-title" id="scout-player-title" hidden></span>
-                      <strong class="scout-profile-name" id="scout-player-name">—</strong>
-                      <span class="scout-platform-badge" id="scout-player-platform">Chess.com</span>
-                    </div>
-                    <div class="scout-profile-meta">
-                      <span id="scout-player-synced">—</span>
-                      <a class="settings-link" id="scout-player-link" href="#" target="_blank" rel="noopener noreferrer" data-i18n="scout.profile_link">Open profile</a>
-                    </div>
-                  </div>
-                </div>
-                <div class="scout-ratings" id="scout-ratings"></div>
-                <div class="scout-profile-actions">
-                  <button type="button" class="btn btn-quiet btn-compact" id="btn-scout-sync">
-                    <svg class="icon"><use href="#i-reset" /></svg>
-                    <span data-i18n="scout.sync_btn">Sync</span>
-                  </button>
-                  <button type="button" class="btn btn-danger btn-compact" id="btn-scout-remove">
-                    <svg class="icon"><use href="#i-trash" /></svg>
-                    <span data-i18n="scout.remove_btn">Remove</span>
-                  </button>
-                </div>
-              </section>
-
-              <section class="scout-form-card" id="scout-form-card" aria-label="Player status">
-                <div class="scout-form-head">
-                  <span class="scout-form-badge" id="scout-form-badge" data-i18n="scout.form_pending">Pending analysis</span>
-                  <span class="scout-streak-chip" id="scout-streak-chip" hidden></span>
-                </div>
-                <ul class="scout-insights" id="scout-insights"></ul>
-              </section>
-
-              <section class="history-kpis scout-kpis" aria-label="Player metrics">
-                <article class="history-kpi">
-                  <span class="history-kpi-label" data-i18n="scout.kpi_record">Record (W / D / L)</span>
-                  <strong class="history-kpi-value" id="scout-kpi-wdl">0 / 0 / 0</strong>
-                  <small class="history-kpi-sub" id="scout-kpi-winrate">—</small>
-                </article>
-                <article class="history-kpi">
-                  <span class="history-kpi-label" data-i18n="scout.kpi_accuracy">Avg accuracy</span>
-                  <strong class="history-kpi-value" id="scout-kpi-acc">—</strong>
-                  <small class="history-kpi-sub" id="scout-kpi-delta">—</small>
-                </article>
-                <article class="history-kpi">
-                  <span class="history-kpi-label" data-i18n="scout.kpi_elo">Avg / Peak Elo</span>
-                  <strong class="history-kpi-value" id="scout-kpi-elo">—</strong>
-                  <small class="history-kpi-sub" id="scout-kpi-acpl">—</small>
-                </article>
-                <article class="history-kpi">
-                  <span class="history-kpi-label" data-i18n="scout.kpi_analyzed">Analyzed games</span>
-                  <strong class="history-kpi-value" id="scout-kpi-analyzed">0 / 0</strong>
-                  <small class="history-kpi-sub" id="scout-kpi-blunders">—</small>
-                </article>
-              </section>
-
-              <section class="review-card history-trend-card" aria-labelledby="scout-trend-title">
-                <header class="review-card-head">
-                  <div>
-                    <p class="eyebrow" data-i18n="scout.trend_eyebrow">Monitoring</p>
-                    <h3 id="scout-trend-title" data-i18n="scout.trend_title">Accuracy &amp; Elo trajectory</h3>
-                  </div>
-                  <div class="review-chart-legend" aria-hidden="true">
-                    <span><i class="legend-swatch history-swatch-accuracy"></i><span data-i18n="review.accuracy">Accuracy</span></span>
-                    <span><i class="legend-swatch history-swatch-elo"></i><span data-i18n="review.est_elo">Est. Elo</span></span>
-                  </div>
-                </header>
-                <div class="history-trend-wrap">
-                  <svg
-                    id="scout-trend"
-                    class="history-trend"
-                    viewBox="0 0 320 96"
-                    preserveAspectRatio="none"
-                    role="img"
-                    aria-label="Accuracy and estimated Elo trajectory"
-                  ></svg>
-                </div>
-                <p class="history-trend-empty" id="scout-trend-empty" data-i18n="scout.trend_empty">
-                  Analyze at least one fetched game to plot the player's accuracy and estimated Elo curve.
-                </p>
-              </section>
-
-              <section class="review-card scout-phases-card" aria-labelledby="scout-phases-title">
-                <header class="review-card-head">
-                  <div>
-                    <h3 id="scout-phases-title" data-i18n="scout.phases_title">Phase &amp; Color Monitor</h3>
-                  </div>
-                </header>
-                <div class="scout-phase-bars" id="scout-phase-bars"></div>
-                <div class="scout-color-split" id="scout-color-split"></div>
-              </section>
-
-              <section class="review-card scout-openings-card" id="scout-openings-card" aria-labelledby="scout-openings-title" hidden>
-                <header class="review-card-head">
-                  <div>
-                    <h3 id="scout-openings-title" data-i18n="scout.openings_title">Top openings &amp; move quality</h3>
-                  </div>
-                </header>
-                <div class="scout-class-pills" id="scout-class-pills"></div>
-                <div class="scout-openings-list" id="scout-openings-list"></div>
-              </section>
-
-              <section class="scout-batch-card" aria-label="Stockfish analysis queue">
-                <div class="scout-batch-head">
-                  <span class="field-label" data-i18n="scout.batch_title">Stockfish analysis queue</span>
-                  <div class="review-presets review-presets-compact" id="scout-presets" role="group" aria-label="Review strength">
-                    <button type="button" class="review-preset is-active" data-scout-preset="fast" aria-pressed="true">
-                      <strong data-i18n="review.preset_fast">Fast</strong>
-                    </button>
-                    <button type="button" class="review-preset" data-scout-preset="standard" aria-pressed="false">
-                      <strong data-i18n="review.preset_standard">Std</strong>
-                    </button>
-                    <button type="button" class="review-preset" data-scout-preset="deep" aria-pressed="false">
-                      <strong data-i18n="review.preset_deep">Deep</strong>
-                    </button>
-                  </div>
-                </div>
-                <div class="scout-batch-actions">
-                  <button type="button" class="btn btn-primary btn-compact" id="btn-scout-analyze-all">
-                    <svg class="icon"><use href="#i-sparkles" /></svg>
-                    <span id="btn-scout-analyze-all-label">Analyze unreviewed</span>
-                  </button>
-                  <button type="button" class="btn btn-quiet btn-compact" id="btn-scout-cancel-batch" hidden>
-                    <svg class="icon"><use href="#i-x" /></svg>
-                    <span data-i18n="scout.cancel_batch">Stop</span>
-                  </button>
-                </div>
-                <div class="review-progress" id="scout-batch-progress" hidden>
-                  <div class="review-progress-head">
-                    <span id="scout-batch-phase">Analyzing…</span>
-                    <span id="scout-batch-count">0 / 0</span>
-                  </div>
-                  <div class="review-progress-track">
-                    <span class="review-progress-fill" id="scout-batch-fill"></span>
-                  </div>
-                </div>
-              </section>
-
-              <div class="segmented history-mode scout-filters" id="scout-filters" role="group" aria-label="Game filter">
-                <button type="button" class="segmented-btn is-active" data-scout-filter="all" aria-pressed="true" data-i18n="scout.filter_all">All</button>
-                <button type="button" class="segmented-btn" data-scout-filter="analyzed" aria-pressed="false" data-i18n="scout.filter_analyzed">Analyzed</button>
-                <button type="button" class="segmented-btn" data-scout-filter="unanalyzed" aria-pressed="false" data-i18n="scout.filter_unanalyzed">Unanalyzed</button>
-                <button type="button" class="segmented-btn" data-scout-filter="win" aria-pressed="false" data-i18n="scout.filter_win">Wins</button>
-                <button type="button" class="segmented-btn" data-scout-filter="loss" aria-pressed="false" data-i18n="scout.filter_loss">Losses</button>
+              <div class="scout-subtabs" id="scout-subtabs" role="tablist" aria-label="Import Online sections">
+                <button
+                  type="button"
+                  role="tab"
+                  class="scout-subtab is-active"
+                  id="scout-tab-games"
+                  data-scout-tab="games"
+                  aria-selected="true"
+                  aria-controls="scout-pane-games"
+                >
+                  <span data-i18n="scout.tab_games">Games</span>
+                  <span class="tab-count" id="scout-tab-games-count">0</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  class="scout-subtab"
+                  id="scout-tab-overview"
+                  data-scout-tab="overview"
+                  aria-selected="false"
+                  aria-controls="scout-pane-overview"
+                  tabindex="-1"
+                >
+                  <span data-i18n="scout.tab_overview">Overview</span>
+                  <span class="tab-count tab-count-warm" id="scout-tab-overview-count">0/0</span>
+                </button>
+                <span class="tab-ink scout-tab-ink" id="scout-tab-ink" aria-hidden="true"></span>
               </div>
 
-              <div class="history-list" id="scout-games-list" aria-live="polite"></div>
-              <p class="history-trend-empty" id="scout-games-empty" hidden data-i18n="scout.no_games_match">
-                No fetched games match this filter.
-              </p>
+              <div
+                class="scout-pane is-active"
+                id="scout-pane-games"
+                role="tabpanel"
+                aria-labelledby="scout-tab-games"
+              >
+                <section class="scout-profile-card" aria-label="Tracked player profile">
+                  <div class="scout-profile-top">
+                    <div class="avatar scout-avatar" id="scout-avatar">P</div>
+                    <div class="scout-profile-copy">
+                      <div class="scout-profile-name-row">
+                        <span class="player-title" id="scout-player-title" hidden></span>
+                        <strong class="scout-profile-name" id="scout-player-name">—</strong>
+                        <span class="scout-platform-badge" id="scout-player-platform">Chess.com</span>
+                      </div>
+                      <div class="scout-profile-meta">
+                        <span id="scout-player-synced">—</span>
+                        <a class="settings-link" id="scout-player-link" href="#" target="_blank" rel="noopener noreferrer" data-i18n="scout.profile_link">Open profile</a>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="scout-ratings" id="scout-ratings"></div>
+                  <div class="scout-profile-actions">
+                    <button type="button" class="btn btn-quiet btn-compact" id="btn-scout-sync">
+                      <svg class="icon"><use href="#i-reset" /></svg>
+                      <span data-i18n="scout.sync_btn">Sync</span>
+                    </button>
+                    <button type="button" class="btn btn-danger btn-compact" id="btn-scout-remove">
+                      <svg class="icon"><use href="#i-trash" /></svg>
+                      <span data-i18n="scout.remove_btn">Remove</span>
+                    </button>
+                  </div>
+                </section>
+
+                <div class="segmented history-mode scout-filters" id="scout-filters" role="group" aria-label="Game filter">
+                  <button type="button" class="segmented-btn is-active" data-scout-filter="all" aria-pressed="true" data-i18n="scout.filter_all">All</button>
+                  <button type="button" class="segmented-btn" data-scout-filter="analyzed" aria-pressed="false" data-i18n="scout.filter_analyzed">Analyzed</button>
+                  <button type="button" class="segmented-btn" data-scout-filter="unanalyzed" aria-pressed="false" data-i18n="scout.filter_unanalyzed">Unanalyzed</button>
+                  <button type="button" class="segmented-btn" data-scout-filter="win" aria-pressed="false" data-i18n="scout.filter_win">Wins</button>
+                  <button type="button" class="segmented-btn" data-scout-filter="loss" aria-pressed="false" data-i18n="scout.filter_loss">Losses</button>
+                </div>
+
+                <div class="history-list" id="scout-games-list" aria-live="polite"></div>
+                <p class="history-trend-empty" id="scout-games-empty" hidden data-i18n="scout.no_games_match">
+                  No fetched games match this filter.
+                </p>
+              </div>
+
+              <div
+                class="scout-pane"
+                id="scout-pane-overview"
+                role="tabpanel"
+                aria-labelledby="scout-tab-overview"
+                hidden
+              >
+                <section class="scout-batch-card" aria-label="Stockfish analysis queue">
+                  <div class="scout-batch-head">
+                    <span class="field-label" data-i18n="scout.batch_title">Batch Stockfish analysis</span>
+                    <div class="review-presets review-presets-compact" id="scout-presets" role="group" aria-label="Review strength">
+                      <button type="button" class="review-preset is-active" data-scout-preset="fast" aria-pressed="true">
+                        <strong data-i18n="review.preset_fast">Fast</strong>
+                      </button>
+                      <button type="button" class="review-preset" data-scout-preset="standard" aria-pressed="false">
+                        <strong data-i18n="review.preset_standard">Standard</strong>
+                      </button>
+                      <button type="button" class="review-preset" data-scout-preset="deep" aria-pressed="false">
+                        <strong data-i18n="review.preset_deep">Deep</strong>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="scout-batch-scope-row">
+                    <span class="scout-batch-scope-label" data-i18n="scout.batch_scope_label">Games to analyze</span>
+                    <div class="segmented scout-batch-scope" id="scout-batch-scope" role="group" aria-label="Games to analyze">
+                      <button type="button" class="segmented-btn" data-scout-scope="5" aria-pressed="false" data-i18n="scout.scope_5">Last 5</button>
+                      <button type="button" class="segmented-btn" data-scout-scope="10" aria-pressed="false" data-i18n="scout.scope_10">Last 10</button>
+                      <button type="button" class="segmented-btn is-active" data-scout-scope="20" aria-pressed="true" data-i18n="scout.scope_20">Last 20</button>
+                      <button type="button" class="segmented-btn" data-scout-scope="all" aria-pressed="false" data-i18n="scout.scope_all">All</button>
+                    </div>
+                  </div>
+                  <div class="scout-batch-actions">
+                    <button type="button" class="btn btn-primary btn-compact" id="btn-scout-analyze-all">
+                      <svg class="icon"><use href="#i-sparkles" /></svg>
+                      <span id="btn-scout-analyze-all-label">Analyze 0 unreviewed</span>
+                    </button>
+                    <button type="button" class="btn btn-quiet btn-compact" id="btn-scout-cancel-batch" hidden>
+                      <svg class="icon"><use href="#i-x" /></svg>
+                      <span data-i18n="scout.cancel_batch">Stop</span>
+                    </button>
+                  </div>
+                  <div class="review-progress" id="scout-batch-progress" hidden>
+                    <div class="review-progress-head">
+                      <span id="scout-batch-phase">Analyzing…</span>
+                      <span id="scout-batch-count">0 / 0</span>
+                    </div>
+                    <div class="review-progress-track">
+                      <span class="review-progress-fill" id="scout-batch-fill"></span>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="scout-form-card" id="scout-form-card" aria-label="Player status">
+                  <div class="scout-form-head">
+                    <span class="scout-form-badge" id="scout-form-badge" data-i18n="scout.form_pending">Pending analysis</span>
+                    <span class="scout-streak-chip" id="scout-streak-chip" hidden></span>
+                  </div>
+                  <ul class="scout-insights" id="scout-insights"></ul>
+                </section>
+
+                <section class="history-kpis scout-kpis" aria-label="Player metrics">
+                  <article class="history-kpi">
+                    <span class="history-kpi-label" data-i18n="scout.kpi_record">Record (W / D / L)</span>
+                    <strong class="history-kpi-value" id="scout-kpi-wdl">0 / 0 / 0</strong>
+                    <small class="history-kpi-sub" id="scout-kpi-winrate">—</small>
+                  </article>
+                  <article class="history-kpi">
+                    <span class="history-kpi-label" data-i18n="scout.kpi_accuracy">Avg accuracy</span>
+                    <strong class="history-kpi-value" id="scout-kpi-acc">—</strong>
+                    <small class="history-kpi-sub" id="scout-kpi-delta">—</small>
+                  </article>
+                  <article class="history-kpi">
+                    <span class="history-kpi-label" data-i18n="scout.kpi_elo">Avg / Peak Elo</span>
+                    <strong class="history-kpi-value" id="scout-kpi-elo">—</strong>
+                    <small class="history-kpi-sub" id="scout-kpi-acpl">—</small>
+                  </article>
+                  <article class="history-kpi">
+                    <span class="history-kpi-label" data-i18n="scout.kpi_analyzed">Analyzed games</span>
+                    <strong class="history-kpi-value" id="scout-kpi-analyzed">0 / 0</strong>
+                    <small class="history-kpi-sub" id="scout-kpi-blunders">—</small>
+                  </article>
+                </section>
+
+                <section class="review-card history-trend-card" aria-labelledby="scout-trend-title">
+                  <header class="review-card-head">
+                    <div>
+                      <p class="eyebrow" data-i18n="scout.trend_eyebrow">Monitoring</p>
+                      <h3 id="scout-trend-title" data-i18n="scout.trend_title">Accuracy &amp; Elo trajectory</h3>
+                    </div>
+                    <div class="review-chart-legend" aria-hidden="true">
+                      <span><i class="legend-swatch history-swatch-accuracy"></i><span data-i18n="review.accuracy">Accuracy</span></span>
+                      <span><i class="legend-swatch history-swatch-elo"></i><span data-i18n="review.est_elo">Est. Elo</span></span>
+                    </div>
+                  </header>
+                  <div class="history-trend-wrap">
+                    <svg
+                      id="scout-trend"
+                      class="history-trend"
+                      viewBox="0 0 320 96"
+                      preserveAspectRatio="none"
+                      role="img"
+                      aria-label="Accuracy and estimated Elo trajectory"
+                    ></svg>
+                  </div>
+                  <p class="history-trend-empty" id="scout-trend-empty" data-i18n="scout.trend_empty">
+                    Analyze at least one fetched game to plot the player's accuracy and estimated Elo curve.
+                  </p>
+                </section>
+
+                <section class="review-card scout-phases-card" aria-labelledby="scout-phases-title">
+                  <header class="review-card-head">
+                    <div>
+                      <h3 id="scout-phases-title" data-i18n="scout.phases_title">Phase &amp; Color Monitor</h3>
+                    </div>
+                  </header>
+                  <div class="scout-phase-bars" id="scout-phase-bars"></div>
+                  <div class="scout-color-split" id="scout-color-split"></div>
+                </section>
+
+                <section class="review-card scout-openings-card" id="scout-openings-card" aria-labelledby="scout-openings-title" hidden>
+                  <header class="review-card-head">
+                    <div>
+                      <h3 id="scout-openings-title" data-i18n="scout.openings_title">Top openings &amp; move quality</h3>
+                    </div>
+                  </header>
+                  <div class="scout-class-pills" id="scout-class-pills"></div>
+                  <div class="scout-openings-list" id="scout-openings-list"></div>
+                </section>
+              </div>
             </div>
           </section>
 

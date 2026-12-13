@@ -57,7 +57,9 @@ export class ScoutPanel {
     this.monitor = null;
     this.games = [];
     this.filter = "all";
+    this.subTab = "games";
     this.preset = "fast";
+    this.batchScope = "20";
     this.fetching = false;
     this.busy = false;
     this.batchRunning = false;
@@ -80,6 +82,14 @@ export class ScoutPanel {
       playersStrip: document.getElementById("scout-players-strip"),
       empty: document.getElementById("scout-empty"),
       monitor: document.getElementById("scout-monitor"),
+      subtabs: document.getElementById("scout-subtabs"),
+      tabInk: document.getElementById("scout-tab-ink"),
+      tabGames: document.getElementById("scout-tab-games"),
+      tabOverview: document.getElementById("scout-tab-overview"),
+      tabGamesCount: document.getElementById("scout-tab-games-count"),
+      tabOverviewCount: document.getElementById("scout-tab-overview-count"),
+      paneGames: document.getElementById("scout-pane-games"),
+      paneOverview: document.getElementById("scout-pane-overview"),
       avatar: document.getElementById("scout-avatar"),
       playerTitle: document.getElementById("scout-player-title"),
       playerName: document.getElementById("scout-player-name"),
@@ -108,6 +118,7 @@ export class ScoutPanel {
       classPills: document.getElementById("scout-class-pills"),
       openingsList: document.getElementById("scout-openings-list"),
       presets: document.getElementById("scout-presets"),
+      batchScope: document.getElementById("scout-batch-scope"),
       analyzeAllBtn: document.getElementById("btn-scout-analyze-all"),
       analyzeAllLabel: document.getElementById("btn-scout-analyze-all-label"),
       cancelBatchBtn: document.getElementById("btn-scout-cancel-batch"),
@@ -161,6 +172,47 @@ export class ScoutPanel {
         item.setAttribute("aria-pressed", String(active));
       }
     });
+
+    this.refs.batchScope?.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-scout-scope]");
+      if (!btn || this.batchRunning) return;
+      this.batchScope = btn.dataset.scoutScope || "20";
+      for (const item of this.refs.batchScope.querySelectorAll("[data-scout-scope]")) {
+        const active = item === btn;
+        item.classList.toggle("is-active", active);
+        item.setAttribute("aria-pressed", String(active));
+      }
+      this.renderBatchControls(0, 0, 0);
+    });
+
+    this.refs.subtabs?.addEventListener("click", (event) => {
+      const tab = event.target.closest("[data-scout-tab]");
+      if (!tab) return;
+      this.setSubTab(tab.dataset.scoutTab);
+    });
+
+    this.refs.subtabs?.addEventListener("keydown", (event) => {
+      const tabs = [...(this.refs.subtabs?.querySelectorAll("[data-scout-tab]") || [])];
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0 || !tabs.length) return;
+      const rtl = document.documentElement.dir === "rtl";
+      const forwardKey = rtl ? "ArrowLeft" : "ArrowRight";
+      const backwardKey = rtl ? "ArrowRight" : "ArrowLeft";
+      let next = null;
+      if (event.key === forwardKey) next = (current + 1) % tabs.length;
+      else if (event.key === backwardKey) next = (current - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = tabs.length - 1;
+      if (next === null) return;
+      event.preventDefault();
+      tabs[next].focus();
+      this.setSubTab(tabs[next].dataset.scoutTab);
+    });
+
+    if (this.refs.subtabs && "ResizeObserver" in window) {
+      this.subtabObserver = new ResizeObserver(() => this.positionSubTabInk());
+      this.subtabObserver.observe(this.refs.subtabs);
+    }
 
     this.refs.analyzeAllBtn?.addEventListener("click", () => this.analyzeAllUnreviewed());
     this.refs.cancelBatchBtn?.addEventListener("click", () => this.cancelBatch());
@@ -381,6 +433,50 @@ export class ScoutPanel {
     }
   }
 
+  setSubTab(name) {
+    const next = name === "overview" ? "overview" : "games";
+    this.subTab = next;
+    const tabs = [this.refs.tabGames, this.refs.tabOverview].filter(Boolean);
+    for (const tab of tabs) {
+      const selected = tab.dataset.scoutTab === next;
+      tab.classList.toggle("is-active", selected);
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    }
+    if (this.refs.paneGames) {
+      this.refs.paneGames.hidden = next !== "games";
+      this.refs.paneGames.classList.toggle("is-active", next === "games");
+    }
+    if (this.refs.paneOverview) {
+      this.refs.paneOverview.hidden = next !== "overview";
+      this.refs.paneOverview.classList.toggle("is-active", next === "overview");
+    }
+    requestAnimationFrame(() => this.positionSubTabInk());
+  }
+
+  positionSubTabInk() {
+    const ink = this.refs.tabInk;
+    const list = this.refs.subtabs;
+    if (!ink || !list) return;
+    const active = list.querySelector(".scout-subtab.is-active");
+    if (!active) {
+      ink.style.opacity = "0";
+      return;
+    }
+    const listRect = list.getBoundingClientRect();
+    const tabRect = active.getBoundingClientRect();
+    if (!listRect.width || !tabRect.width) return;
+    ink.style.opacity = "1";
+    ink.style.left = `${tabRect.left - listRect.left}px`;
+    ink.style.width = `${tabRect.width}px`;
+  }
+
+  scopedUnreviewedGames() {
+    const limit = this.batchScope === "all" ? Infinity : Math.max(1, Number(this.batchScope) || 20);
+    const slice = Number.isFinite(limit) ? this.games.slice(0, limit) : this.games;
+    return slice.filter((g) => !g.analyzed && Number(g.total_plies) > 0);
+  }
+
   async analyzeOne(row) {
     if (this.batchRunning || this.analyzingId) return;
     await this.runQueue([row], { showSingleToast: true });
@@ -388,7 +484,7 @@ export class ScoutPanel {
 
   async analyzeAllUnreviewed() {
     if (this.batchRunning || this.analyzingId) return;
-    const queue = this.games.filter((g) => !g.analyzed && Number(g.total_plies) > 0);
+    const queue = this.scopedUnreviewedGames();
     if (!queue.length) return;
     await this.runQueue(queue, { showSingleToast: false });
   }
@@ -434,6 +530,7 @@ export class ScoutPanel {
           const idxInList = this.games.findIndex((g) => g.id === res.external_game.id);
           if (idxInList >= 0) this.games[idxInList] = res.external_game;
           if (res.monitor) this.monitor = res.monitor;
+          this.updateTabCounts();
           this.renderMonitor();
           this.renderGames();
           this.renderPlayersStrip();
@@ -537,11 +634,19 @@ export class ScoutPanel {
     const running = this.batchRunning;
     if (this.refs.batchProgress) this.refs.batchProgress.hidden = !running;
     if (this.refs.cancelBatchBtn) this.refs.cancelBatchBtn.hidden = !running;
+    if (this.refs.batchScope) {
+      for (const item of this.refs.batchScope.querySelectorAll("[data-scout-scope]")) {
+        item.disabled = running;
+      }
+    }
     if (this.refs.analyzeAllBtn) {
-      const unreviewed = this.games.filter((g) => !g.analyzed).length;
-      this.refs.analyzeAllBtn.disabled = running || unreviewed === 0;
+      const queueCount = this.scopedUnreviewedGames().length;
+      this.refs.analyzeAllBtn.disabled = running || queueCount === 0;
       if (this.refs.analyzeAllLabel) {
-        this.refs.analyzeAllLabel.textContent = t("scout.analyze_all_btn", { count: unreviewed });
+        this.refs.analyzeAllLabel.textContent =
+          this.batchScope === "all"
+            ? t("scout.analyze_all_btn", { count: queueCount })
+            : t("scout.analyze_scope_btn", { count: queueCount });
       }
     }
     if (running) {
@@ -561,6 +666,16 @@ export class ScoutPanel {
     }
   }
 
+  updateTabCounts() {
+    const analyzedCount = this.games.filter((g) => Boolean(g.analyzed)).length;
+    if (this.refs.tabGamesCount) {
+      this.refs.tabGamesCount.textContent = String(this.games.length);
+    }
+    if (this.refs.tabOverviewCount) {
+      this.refs.tabOverviewCount.textContent = `${analyzedCount}/${this.games.length}`;
+    }
+  }
+
   render() {
     this.renderPlayersStrip();
     const hasMonitor = Boolean(this.monitor && this.monitor.player);
@@ -572,6 +687,8 @@ export class ScoutPanel {
         : t("scout.chip_idle");
     }
     if (hasMonitor) {
+      this.updateTabCounts();
+      this.setSubTab(this.subTab);
       this.renderMonitor();
       this.renderGames();
       this.renderBatchControls(0, 0, 0);

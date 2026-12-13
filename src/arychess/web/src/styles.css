@@ -6049,12 +6049,13 @@ body.eval-hidden .eval-rail {
 .scout-platform-switch {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-bottom: 0;
 }
 
 .scout-fetch-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 74px auto;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) 86px;
+  gap: 7px;
   align-items: end;
 }
 
@@ -6063,9 +6064,50 @@ body.eval-hidden .eval-rail {
 }
 
 .scout-fetch-submit {
+  grid-column: 1 / -1;
+  width: 100%;
   height: 34px;
+  justify-content: center;
   padding: 0 12px;
   white-space: nowrap;
+}
+
+.scout-subtabs {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  margin: 2px 0 11px;
+  border-bottom: 1px solid var(--line);
+}
+
+.scout-subtab {
+  position: relative;
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 10px 10px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  transition: color 0.18s ease;
+}
+
+.scout-subtab:hover {
+  color: var(--text-soft);
+}
+
+.scout-subtab.is-active {
+  color: var(--text);
+}
+
+.scout-pane {
+  display: flex;
+  flex-direction: column;
 }
 
 .scout-players-strip {
@@ -6390,11 +6432,67 @@ body.eval-hidden .eval-rail {
   color: var(--muted);
 }
 
+.scout-batch-card {
+  gap: 9px;
+}
+
 .scout-batch-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.scout-batch-card .review-presets-compact {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.scout-batch-card .review-presets-compact .review-preset {
+  padding: 4px 7px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: transparent;
+}
+
+.scout-batch-card .review-presets-compact .review-preset.is-active {
+  border-color: rgba(95, 215, 164, 0.24);
+  background: rgba(95, 215, 164, 0.11);
+  color: var(--jade-bright);
+}
+
+.scout-batch-scope-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.scout-batch-scope-label {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.scout-batch-scope {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  margin-bottom: 0;
+}
+
+.scout-batch-scope .segmented-btn {
+  height: 27px;
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 .scout-batch-actions {
@@ -6407,7 +6505,7 @@ body.eval-hidden .eval-rail {
 }
 
 .scout-filters {
-  margin-bottom: 8px;
+  margin-bottom: 9px;
 }
 
 .scout-game-row.is-analyzing {
@@ -6442,7 +6540,9 @@ body.eval-hidden .eval-rail {
 
 :root[lang="fa"] .scout-form-badge,
 :root[lang="fa"] .scout-streak-chip,
-:root[lang="fa"] .scout-platform-badge {
+:root[lang="fa"] .scout-platform-badge,
+:root[lang="fa"] .scout-subtab,
+:root[lang="fa"] .scout-batch-scope-label {
   font-family: var(--font-fa);
   letter-spacing: 0;
   text-transform: none;
