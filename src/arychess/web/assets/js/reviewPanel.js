@@ -1807,6 +1807,7 @@ export class ReviewPanel {
       message = "The review is complete. The full move list is loading.";
     }
     this.refs.note.hidden = !message;
+    this.refs.note.classList.toggle("is-complete", status === "complete");
     if (this.refs.noteCopy && message) this.refs.noteCopy.textContent = message;
   }
 

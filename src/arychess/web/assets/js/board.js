@@ -18,6 +18,7 @@ export class BoardController {
     this.sandbox = null;
     this.reviewOverlay = null;
     this.arrowsFrame = null;
+    this.overlayFrame = null;
 
     this.ground = Chessground(element, {
       fen: "8/8/8/8/8/8/8/8 w - - 0 1",
@@ -64,10 +65,11 @@ export class BoardController {
       },
     });
 
+    this.overlayHost = this.element.parentElement || this.element;
     this.overlay = document.createElement("div");
     this.overlay.className = "board-review-overlay";
     this.overlay.setAttribute("aria-hidden", "true");
-    this.element.append(this.overlay);
+    this.overlayHost.append(this.overlay);
 
     const handleResize = () => {
       if (!this.ground) return;
@@ -254,9 +256,12 @@ export class BoardController {
 
   squareBox(square) {
     const boardElement = this.element.querySelector("cg-board") || this.element;
+    const holderElement = this.overlay?.parentElement || this.overlayHost || this.element;
     const boardRect = boardElement.getBoundingClientRect();
-    const holderRect = this.element.getBoundingClientRect();
-    if (!boardRect.width || !square || square.length < 2) return null;
+    const holderRect = holderElement.getBoundingClientRect();
+    if (!Number.isFinite(boardRect.width) || boardRect.width < 8 || !square || square.length < 2) {
+      return null;
+    }
     const file = square.charCodeAt(0) - 97;
     const rank = 8 - Number(square.slice(1));
     if (!Number.isFinite(file) || !Number.isFinite(rank) || file < 0 || file > 7 || rank < 0 || rank > 7) {
@@ -272,11 +277,65 @@ export class BoardController {
     };
   }
 
-  setReviewOverlay(scene) {
+  queueReviewOverlay(attempts = 0) {
+    if (this.overlayFrame) window.cancelAnimationFrame(this.overlayFrame);
+    this.overlayFrame = window.requestAnimationFrame(() => {
+      this.overlayFrame = null;
+      if (this.reviewOverlay) this.setReviewOverlay(this.reviewOverlay, attempts);
+    });
+  }
+
+  setBadgeGlyph(badge, classification, symbol) {
+    const icons = {
+      brilliant:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.4v7.6"/><circle cx="8.5" cy="17.6" r="1.45" class="is-filled"/><path d="M15.5 5.4v7.6"/><circle cx="15.5" cy="17.6" r="1.45" class="is-filled"/></svg>',
+      great:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.2v8"/><circle cx="12" cy="17.7" r="1.55" class="is-filled"/></svg>',
+      best:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path class="is-filled" d="M12 3.4l2.55 5.2 5.75.84-4.16 4.05.98 5.72L12 16.5l-5.12 2.71.98-5.72-4.16-4.05 5.75-.84L12 3.4Z"/></svg>',
+      excellent:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 12.6 10.3 16.7 17.8 8.2"/></svg>',
+      good:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.2 12.6 10.3 16.7 17.8 8.2"/></svg>',
+      book:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.2A2.2 2.2 0 0 1 7.2 4H19v13.5H7.2A2.2 2.2 0 0 0 5 19.7Z"/><path d="M5 6.2v13.5A2.2 2.2 0 0 0 7.2 21.9H19"/></svg>',
+      inaccuracy:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 8.5a2.4 2.4 0 0 1 4.5 1c0 1.5-2.2 2-2.2 3.5"/><circle cx="7.8" cy="17.4" r="1.35" class="is-filled"/><path d="M16.2 5.6v7.4"/><circle cx="16.2" cy="17.4" r="1.35" class="is-filled"/></svg>',
+      mistake:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.1 8.4a3 3 0 0 1 5.6 1.2c0 1.8-2.7 2.4-2.7 4.2"/><circle cx="12" cy="17.9" r="1.5" class="is-filled"/></svg>',
+      miss:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 7.5l9 9M16.5 7.5l-9 9"/></svg>',
+      blunder:
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.4 8.5a2.4 2.4 0 0 1 4.5 1c0 1.5-2.2 2-2.2 3.5"/><circle cx="7.7" cy="17.4" r="1.3" class="is-filled"/><path d="M14.1 8.5a2.4 2.4 0 0 1 4.5 1c0 1.5-2.2 2-2.2 3.5"/><circle cx="16.4" cy="17.4" r="1.3" class="is-filled"/></svg>',
+    };
+    if (icons[classification]) {
+      badge.innerHTML = icons[classification];
+      return;
+    }
+    badge.textContent = symbol || "•";
+  }
+
+  setReviewOverlay(scene, attempts = 0) {
     if (!this.overlay) return;
+    if (this.overlayFrame) {
+      window.cancelAnimationFrame(this.overlayFrame);
+      this.overlayFrame = null;
+    }
+    const host = this.element.parentElement || this.overlayHost || this.element;
+    if (this.overlay.parentElement !== host) {
+      this.overlayHost = host;
+      host.append(this.overlay);
+    }
     this.reviewOverlay = scene || null;
     this.overlay.replaceChildren();
     if (!scene) return;
+
+    const boardElement = this.element.querySelector("cg-board") || this.element;
+    const rect = boardElement.getBoundingClientRect();
+    if (!rect || !Number.isFinite(rect.width) || rect.width < 8) {
+      if (attempts < 120) this.queueReviewOverlay(attempts + 1);
+      return;
+    }
 
     if (scene.tint) {
       const box = this.squareBox(scene.tint.square);
@@ -308,20 +367,15 @@ export class BoardController {
     if (scene.badge) {
       const box = this.squareBox(scene.badge.square);
       if (box) {
-        const size = Math.max(17, Math.min(30, Math.round(box.size * 0.4)));
+        const size = Math.max(18, Math.min(28, Math.round(box.size * 0.36)));
         const badge = document.createElement("span");
         const classification = scene.badge.classification || "best";
         badge.className = `review-badge review-badge-${classification}`;
         badge.style.setProperty("--badge-size", `${size}px`);
-        badge.style.left = `${box.left + box.size - size * 0.28}px`;
-        badge.style.top = `${box.top + size * 0.28}px`;
+        badge.style.left = `${box.left + box.size - size * 0.24}px`;
+        badge.style.top = `${box.top + size * 0.24}px`;
         badge.title = `${scene.badge.label || "Move"}${scene.badge.san ? ` — ${scene.badge.san}` : ""}`;
-        if (classification === "book") {
-          badge.innerHTML =
-            '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z"/><path d="M4 5.5v15A2.5 2.5 0 0 0 6.5 23H20"/></svg>';
-        } else {
-          badge.textContent = scene.badge.symbol || "•";
-        }
+        this.setBadgeGlyph(badge, classification, scene.badge.symbol);
         this.overlay.append(badge);
       }
     }

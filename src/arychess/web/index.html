@@ -1090,40 +1090,6 @@
             </div>
 
             <div class="review-dashboard" id="review-dashboard" hidden>
-              <div class="review-dashboard-bar">
-                <div class="review-dashboard-top">
-                  <div class="review-dashboard-meta">
-                    <span class="review-dashboard-preset" id="review-dashboard-preset">Standard · depth 14</span>
-                    <span class="review-dashboard-sub" id="review-dashboard-sub">0 plies</span>
-                  </div>
-                  <div class="review-presets review-presets-compact" id="review-presets-compact" role="group" aria-label="Review strength">
-                    <button type="button" class="review-preset" data-review-preset="fast" title="Fast review">
-                      <strong data-i18n="review.preset_fast">Fast</strong>
-                    </button>
-                    <button type="button" class="review-preset is-active" data-review-preset="standard" aria-pressed="true" title="Standard review">
-                      <strong data-i18n="review.preset_standard">Std</strong>
-                    </button>
-                    <button type="button" class="review-preset" data-review-preset="deep" title="Deep review">
-                      <strong data-i18n="review.preset_deep">Deep</strong>
-                    </button>
-                  </div>
-                </div>
-                <div class="review-dashboard-actions">
-                  <button type="button" class="btn btn-quiet btn-compact" id="btn-share-link">
-                    <svg class="icon"><use href="#i-arrow-up-right" /></svg>
-                    <span data-i18n="review.share_btn">Share</span>
-                  </button>
-                  <button type="button" class="btn btn-quiet btn-compact" id="btn-export-card">
-                    <svg class="icon"><use href="#i-download" /></svg>
-                    <span data-i18n="review.export_btn">Export Card</span>
-                  </button>
-                  <button type="button" class="btn btn-quiet btn-compact" id="btn-review-again">
-                    <svg class="icon"><use href="#i-reset" /></svg>
-                    <span data-i18n="review.rerun_btn">Review again</span>
-                  </button>
-                </div>
-              </div>
-
               <div class="review-opening" id="review-opening" hidden>
                 <span class="review-opening-eco" id="review-opening-eco">—</span>
                 <div class="review-opening-copy">
@@ -1261,6 +1227,40 @@
                   Reviews run on the shared Stockfish worker. Nothing is graded while running unless cancelled.
                 </p>
               </div>
+
+              <footer class="review-dashboard-bar" aria-label="Review controls">
+                <div class="review-dashboard-meta">
+                  <span class="review-dashboard-preset" id="review-dashboard-preset">Standard · depth 14</span>
+                  <span class="review-dashboard-sub" id="review-dashboard-sub">0 plies</span>
+                </div>
+                <div class="review-presets review-presets-compact" id="review-presets-compact" role="group" aria-label="Review strength">
+                  <button type="button" class="review-preset" data-review-preset="fast" title="Fast review">
+                    <strong data-i18n="review.preset_fast">Fast</strong>
+                  </button>
+                  <button type="button" class="review-preset is-active" data-review-preset="standard" aria-pressed="true" title="Standard review">
+                    <strong data-i18n="review.preset_standard">Standard</strong>
+                  </button>
+                  <button type="button" class="review-preset" data-review-preset="deep" title="Deep review">
+                    <strong data-i18n="review.preset_deep">Deep</strong>
+                  </button>
+                </div>
+                <div class="review-dashboard-actions">
+                  <div class="review-dashboard-utils">
+                    <button type="button" class="btn btn-quiet btn-compact" id="btn-share-link">
+                      <svg class="icon"><use href="#i-arrow-up-right" /></svg>
+                      <span data-i18n="review.share_btn">Share</span>
+                    </button>
+                    <button type="button" class="btn btn-quiet btn-compact" id="btn-export-card">
+                      <svg class="icon"><use href="#i-download" /></svg>
+                      <span data-i18n="review.export_btn">Export Card</span>
+                    </button>
+                  </div>
+                  <button type="button" class="btn btn-quiet btn-compact btn-review-rerun" id="btn-review-again">
+                    <svg class="icon"><use href="#i-reset" /></svg>
+                    <span data-i18n="review.rerun_btn">Review again</span>
+                  </button>
+                </div>
+              </footer>
             </div>
           </section>
 
