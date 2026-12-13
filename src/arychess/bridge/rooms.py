@@ -23,14 +23,17 @@ from arychess.engine.game import GameSession
 __all__ = [
     "DEFAULT_IDLE_TTL",
     "DEFAULT_MAX_ROOMS",
+    "DEFAULT_MAX_WAITING_PER_CLIENT",
     "ROOM_CODE_LENGTH",
     "Room",
     "RoomManager",
+    "archive_room_game",
 ]
 
 ROOM_CODE_LENGTH = 8
 DEFAULT_IDLE_TTL = 2 * 60 * 60.0
 DEFAULT_MAX_ROOMS = 1000
+DEFAULT_MAX_WAITING_PER_CLIENT = 5
 # No 0/o or 1/l: room codes are read out loud and typed by hand.
 _CODE_ALPHABET = "abcdefghijkmnpqrstuvwxyz23456789"
 
@@ -108,6 +111,43 @@ class Room:
         }
 
 
+def archive_room_game(
+    store: Any,
+    room: Room,
+    *,
+    max_games_per_client: int | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Archive a room game for both seated players; return rows by client id.
+
+    White keeps the session's own game id. Black gets a deterministic
+    derived id so both players own a copy without colliding. Games with
+    fewer than two plies are not worth archiving.
+    """
+
+    session = room.session
+    if session is None or session.total_plies < 2:
+        return {}
+    rows: dict[str, dict[str, Any]] = {}
+    white_row = store.upsert_game(
+        {**session.to_archive(), "client_id": room.white_client},
+        max_games_per_client=max_games_per_client,
+    )
+    if white_row is not None:
+        rows[room.white_client] = white_row
+    if room.black_client and room.black_client != room.white_client:
+        black_row = store.upsert_game(
+            {
+                **session.to_archive(),
+                "game_id": f"{session.game_id}-b",
+                "client_id": room.black_client,
+            },
+            max_games_per_client=max_games_per_client,
+        )
+        if black_row is not None:
+            rows[room.black_client] = black_row
+    return rows
+
+
 class RoomManager:
     """Thread-safe room registry with code generation and an idle TTL."""
 
@@ -118,11 +158,13 @@ class RoomManager:
         idle_ttl: float = DEFAULT_IDLE_TTL,
         max_rooms: int = DEFAULT_MAX_ROOMS,
         on_prune: Callable[[Room], None] | None = None,
+        max_waiting_per_client: int = DEFAULT_MAX_WAITING_PER_CLIENT,
     ) -> None:
         self.lock = threading.RLock()
         self._clock = clock
         self._idle_ttl = float(idle_ttl)
         self._max_rooms = max(1, int(max_rooms))
+        self._max_waiting_per_client = max(1, int(max_waiting_per_client))
         self._on_prune = on_prune
         self._rooms: dict[str, Room] = {}
 
@@ -141,6 +183,34 @@ class RoomManager:
         with self.lock:
             now = self._clock()
             pruned = self._prune(now)
+            client_str = str(client_id)
+            waiting = sorted(
+                (
+                    room
+                    for room in self._rooms.values()
+                    if room.status == "waiting" and room.white_client == client_str
+                ),
+                key=lambda room: (room.updated_at, room.created_at),
+            )
+            excess = len(waiting) - (self._max_waiting_per_client - 1)
+            for room in waiting[: max(0, excess)]:
+                pruned.append(self._rooms.pop(room.room_id))
+            while len(self._rooms) >= self._max_rooms:
+                evictable = sorted(
+                    (
+                        room
+                        for room in self._rooms.values()
+                        if room.status in {"finished", "waiting"}
+                    ),
+                    key=lambda room: (
+                        0 if room.status == "finished" else 1,
+                        room.updated_at,
+                        room.created_at,
+                    ),
+                )
+                if not evictable:
+                    break
+                pruned.append(self._rooms.pop(evictable[0].room_id))
             if len(self._rooms) >= self._max_rooms:
                 error = InvalidInputError(
                     "Server room capacity reached. Please try again shortly."

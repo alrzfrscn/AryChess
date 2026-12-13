@@ -20,14 +20,12 @@ import logging
 import os
 import re
 import threading
-import time
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from arychess import __version__
-from arychess.analysis.metrics import CLASSIFICATION_KEYS, player_metrics
 from arychess.analysis.monitor import (
     build_player_monitor,
     extract_review_metrics_for_player,
@@ -35,31 +33,16 @@ from arychess.analysis.monitor import (
 from arychess.analysis.openings import get_default_book
 from arychess.analysis.review import (
     CONFIRM_DEPTH_CAP,
-    MAX_CONFIRM_ROUNDS,
-    REVIEW_MULTIPV,
     REVIEW_PRESETS,
-    REVIEW_SCHEMA_VERSION,
     ReviewCancelled,
     ReviewRequest,
-    _PositionEval,
-    _apply_evals,
-    _base_record,
-    _book_record,
-    _chart_payload,
-    _classify_record,
-    _detect_opening,
-    _key_moments,
-    _replay,
-    _store_eval,
-    _terminal_result,
-    _win_sequence,
     confirm_positions,
     review_plan,
     run_game_review,
     search_results_from_payload,
 )
 from arychess.analysis.winprob import WINPROB_VERSION, model_info
-from arychess.bridge.rooms import Room, RoomManager
+from arychess.bridge.rooms import Room, RoomManager, archive_room_game
 from arychess.engine.clock import TIME_CONTROL_PRESETS
 from arychess.engine.coordinator import EngineCoordinator
 from arychess.engine.errors import (
@@ -567,6 +550,19 @@ class AryChessApi:
             return None
         if not force and session.total_plies < 2:
             return None
+        room = self._room()
+        if room is not None and room.session is session:
+            if self._seat(room) is None:
+                # A spectator never archives a room game under their own id.
+                return None
+            rows = archive_room_game(
+                self._store,
+                room,
+                max_games_per_client=self._max_games_per_client,
+            )
+            if not rows:
+                return None
+            return rows.get(self._client_id) or rows.get(room.white_client)
         return self._store.upsert_game(
             {**session.to_archive(), "client_id": self._client_id},
             max_games_per_client=self._max_games_per_client,
@@ -791,24 +787,20 @@ class AryChessApi:
 
         def operation() -> dict[str, Any]:
             room = self._require_room()
-            snapshot: dict[str, Any] | None = None
-            if self._cleared_game_id != self._session.game_id:
+            if (
+                self._cleared_game_id != self._session.game_id
+                and self._seat(room) is not None
+            ):
                 try:
-                    snapshot = {
-                        **self._session.to_archive(),
-                        "client_id": self._client_id,
-                    }
-                except Exception:
-                    logger.debug("Failed to snapshot game before rematch", exc_info=True)
-            self._rooms.rematch(room, self._client_id, self._session_id)
-            if snapshot is not None:
-                try:
-                    self._store.upsert_game(
-                        snapshot,
+                    # Archive under the pre-swap seats, before colors change.
+                    archive_room_game(
+                        self._store,
+                        room,
                         max_games_per_client=self._max_games_per_client,
                     )
                 except Exception:
                     logger.debug("Failed to archive game before rematch", exc_info=True)
+            self._rooms.rematch(room, self._client_id, self._session_id)
             self._room_view_ply = None
             self._room_view_game_id = None
             self._bind_session(room.session)
@@ -1534,10 +1526,12 @@ class AryChessApi:
     ) -> dict[str, Any]:
         """Fetch Chess.com or Lichess games for a player and store them locally."""
 
-        return self._execute(
+        # Network I/O must not hold the session (or room) lock.
+        client_id = self._client_id
+        return _run_stateless(
             lambda: _fetch_external_player_data(
                 self._store,
-                self._client_id,
+                client_id,
                 platform=platform,
                 username=username,
                 limit=limit,
@@ -2021,6 +2015,7 @@ def _list_archived_games_data(
             mode=mode or None,
             query=query or None,
             client_id=client_id,
+            include_pgn=False,
         )
     payload: dict[str, Any] = {
         "games": [_strip_client_id(game) for game in games],
@@ -2171,6 +2166,17 @@ def build_api_info(
             "rematch_room",
             "resign_game",
             "offer_or_accept_draw",
+            "fetch_external_player",
+            "list_tracked_players",
+            "get_player_monitor",
+            "delete_tracked_player",
+            "load_external_game",
+            "prepare_external_review",
+            "find_external_confirm_positions",
+            "complete_external_review",
+            "start_external_review",
+            "get_external_review_status",
+            "cancel_external_review",
         ],
         "capabilities": {
             "pass_and_play": True,
@@ -2424,7 +2430,9 @@ def _fetch_external_player_data(
     player = store.upsert_tracked_player(profile, client_id=client_id)
     player_key = str(player["player_key"])
     store.upsert_external_games(player_key, games, client_id=client_id)
-    stored_games = store.list_external_games(player_key, client_id=client_id)
+    stored_games = store.list_external_games(
+        player_key, client_id=client_id, include_pgn=False
+    )
     monitor = build_player_monitor(player, stored_games)
     players = [
         _strip_client_id(item)
@@ -2434,6 +2442,8 @@ def _fetch_external_player_data(
         "player": _strip_client_id(player),
         "games": [_strip_client_id(g) for g in stored_games],
         "fetched_count": len(games),
+        "partial": bool(fetched.get("partial")),
+        "skipped_count": int(fetched.get("skipped_count") or 0),
         "monitor": monitor,
         "players": players,
     }
@@ -2458,7 +2468,9 @@ def _get_player_monitor_data(
         raise InvalidInputError(
             "Tracked player was not found.", details={"player_key": clean_key}
         )
-    games = store.list_external_games(clean_key, client_id=client_id)
+    games = store.list_external_games(
+        clean_key, client_id=client_id, include_pgn=False
+    )
     monitor = build_player_monitor(player, games)
     return {
         "player": _strip_client_id(player),
@@ -2934,6 +2946,22 @@ def _grade_client_review(
         )
         return report, False
 
+    def _partial() -> tuple[dict[str, Any], bool]:
+        report = run_game_review(
+            request,
+            strict_search,
+            opening_book=book,
+            engine_name="Stockfish Lite (WASM)",
+            engine_version="19-lite-single",
+            confirm=True,
+            confirm_evals=confirm_evals,
+        )
+        all_confirmed = bool(report["totals"]["confirmed_positions"]) and not any(
+            move.get("needs_confirmation") and not move.get("is_book")
+            for move in report.get("moves", [])
+        )
+        return report, all_confirmed
+
     try:
         report = run_game_review(
             request,
@@ -2960,216 +2988,9 @@ def _grade_client_review(
             for move in report.get("moves", [])
         )
         if unconfirmed_candidate:
-            return _grade_partial_client_review(request, evals, confirm_evals, book)
+            return _partial()
         return report, True
     except ReviewCancelled:
-        return _grade_partial_client_review(request, evals, confirm_evals, book)
+        return _partial()
 
 
-def _grade_partial_client_review(
-    request: ReviewRequest,
-    evals: Mapping[int, Any],
-    confirm_evals: Mapping[int, Any],
-    opening_book: Any,
-) -> tuple[dict[str, Any], bool]:
-    """Confirm every Pass-2 position present in ``confirm_evals`` and leave gaps unconfirmed."""
-
-    started = time.perf_counter()
-    started_at = (
-        datetime.now(timezone.utc)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
-    boards = _replay(request)
-    total_plies = len(request.moves)
-    opening, last_book_ply = _detect_opening(request, opening_book)
-    graded_plies = [ply for ply in range(1, total_plies + 1) if ply > last_book_ply]
-    needed_positions = (
-        list(range(last_book_ply, total_plies + 1)) if graded_plies else []
-    )
-
-    eval_store: dict[int, _PositionEval] = {}
-    confirmed_positions: set[int] = set()
-    searches = 0
-    cache_hits = 0
-    search_time_ms = 0
-    terminal_positions = 0
-
-    for index in needed_positions:
-        terminal = _terminal_result(boards[index])
-        if terminal is not None:
-            terminal_positions += 1
-            _store_eval(eval_store, index, terminal)
-            continue
-        result = evals.get(index)
-        if result is None:
-            raise InvalidInputError(
-                "Some positions were not searched by the browser engine.",
-                details={"missing_positions": [index]},
-            )
-        searches += 1
-        search_time_ms += max(0, int(result.time_ms))
-        if result.cached:
-            cache_hits += 1
-        _store_eval(eval_store, index, result)
-
-    records = [
-        _base_record(ply, boards, request, opening, last_book_ply)
-        for ply in range(1, total_plies + 1)
-    ]
-
-    def reclassify() -> None:
-        for idx, record in enumerate(records):
-            if record["is_book"]:
-                _book_record(record)
-                continue
-            _apply_evals(record, boards, eval_store)
-            ply_num = int(record["ply"])
-            prev_rec = records[idx - 1] if idx > 0 else None
-            prev2_rec = records[idx - 2] if idx > 1 else None
-            # A move is Pass-2 confirmed only when both endpoints were confirmed.
-            is_confirmed = ((ply_num - 1) in confirmed_positions) and (
-                ply_num in confirmed_positions
-            )
-            _classify_record(
-                record,
-                boards,
-                eval_store,
-                prev_rec,
-                prev2_rec,
-                confirm_position=is_confirmed,
-            )
-
-    reclassify()
-
-    for _round in range(MAX_CONFIRM_ROUNDS):
-        pending = [
-            record
-            for record in records
-            if record.get("needs_confirmation") and not record.get("is_book")
-        ]
-        if not pending:
-            break
-        wanted: set[int] = set()
-        for record in pending:
-            ply_num = int(record["ply"])
-            wanted.add(ply_num - 1)
-            wanted.add(ply_num)
-        wanted -= confirmed_positions
-        wanted = {
-            index
-            for index in wanted
-            if 0 <= index <= total_plies
-            and (_terminal_result(boards[index]) is not None or index in confirm_evals)
-        }
-        if not wanted:
-            break
-        for index in sorted(wanted):
-            terminal = _terminal_result(boards[index])
-            if terminal is not None:
-                terminal_positions += 1
-                _store_eval(eval_store, index, terminal, confirmed=True)
-                confirmed_positions.add(index)
-                continue
-            result = confirm_evals[index]
-            searches += 1
-            search_time_ms += max(0, int(result.time_ms))
-            if result.cached:
-                cache_hits += 1
-            _store_eval(eval_store, index, result, confirmed=True)
-            confirmed_positions.add(index)
-        reclassify()
-
-    for record in records:
-        if record.get("needs_confirmation"):
-            record["confirmed"] = False
-
-    win_probs_white = _win_sequence(request, total_plies, eval_store)
-    white = player_metrics(
-        "white", records, win_probs_white, baseline_elo=request.baseline_white
-    )
-    black = player_metrics(
-        "black", records, win_probs_white, baseline_elo=request.baseline_black
-    )
-    elapsed_ms = int(max(0.0, time.perf_counter() - started) * 1000)
-    counts = {key: 0 for key in CLASSIFICATION_KEYS}
-    for record in records:
-        key = record.get("classification")
-        if key in counts:
-            counts[key] += 1
-    total_steps = max(1, len(needed_positions) + len(confirmed_positions))
-
-    report: dict[str, Any] = {
-        "available": True,
-        "schema_version": REVIEW_SCHEMA_VERSION,
-        "phase": 4,
-        "status": "complete",
-        "game_id": request.game_id,
-        "signature": request.signature,
-        "preset": request.preset,
-        "preset_label": REVIEW_PRESETS[request.preset]["label"],
-        "engine": {
-            "name": "Stockfish Lite (WASM)",
-            "version": "19-lite-single",
-            "depth": request.base_depth,
-            "confirm_depth": request.confirm_depth,
-            "multipv": REVIEW_MULTIPV,
-        },
-        "model": model_info(),
-        "players": {"white": request.white_name, "black": request.black_name},
-        "result": request.result,
-        "opening": opening.to_dict(),
-        "totals": {
-            "plies": total_plies,
-            "book_moves": sum(1 for record in records if record["is_book"]),
-            "forced_moves": sum(1 for record in records if record["is_forced"]),
-            "graded_moves": sum(1 for record in records if not record["is_book"]),
-            "searched_positions": len(needed_positions),
-            "confirmed_positions": len(confirmed_positions),
-            "counts": counts,
-        },
-        "summary": {
-            "white": white,
-            "black": black,
-            "accuracy": {"white": white["accuracy"], "black": black["accuracy"]},
-            "acpl": {"white": white["acpl"], "black": black["acpl"]},
-            "acpl_trimmed": {
-                "white": white["acpl_trimmed"],
-                "black": black["acpl_trimmed"],
-            },
-            "estimated_elo": {
-                "white": white["estimated_elo"]["elo"],
-                "black": black["estimated_elo"]["elo"],
-            },
-            "counts": counts,
-        },
-        "eval_chart": _chart_payload(request, records, win_probs_white, eval_store),
-        "key_moments": _key_moments(records),
-        "progress": {
-            "done": total_steps,
-            "total": total_steps,
-            "phase": "complete",
-            "percent": 100.0,
-        },
-        "timing": {
-            "started_at": started_at,
-            "finished_at": (
-                datetime.now(timezone.utc)
-                .isoformat(timespec="milliseconds")
-                .replace("+00:00", "Z")
-            ),
-            "elapsed_ms": elapsed_ms,
-            "search_time_ms": search_time_ms,
-            "searches": searches,
-            "cache_hits": cache_hits,
-            "terminal_positions": terminal_positions,
-            "avg_search_ms": round(search_time_ms / searches, 1) if searches else 0.0,
-        },
-        "moves": records,
-    }
-    all_confirmed = bool(confirmed_positions) and not any(
-        record.get("needs_confirmation")
-        for record in records
-        if not record.get("is_book")
-    )
-    return report, all_confirmed

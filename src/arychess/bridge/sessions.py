@@ -26,6 +26,7 @@ from arychess.bridge.api import (
     _DisabledEngineWorker,
     is_public_web_env,
 )
+from arychess.bridge.http_security import CLIENT_MISMATCH_MESSAGE
 from arychess.bridge.rooms import DEFAULT_MAX_ROOMS, RoomManager
 from arychess.engine.stockfish import StockfishManager
 from arychess.storage.db import GameStore
@@ -166,18 +167,39 @@ class SessionManager:
         client = raw_client if is_valid_client_id(raw_client) else None
         evicted: list[_Entry] = []
         api: AryChessApi | None = None
+        mismatch = False
         with self._lock:
             now = self._clock()
             evicted = self._evict(now)
             entry = self._entries.get(key)
             if entry is not None:
-                if client is not None:
-                    entry.api._bind_client(client)
-                entry.last_used = now
-                self._entries.move_to_end(key)
-                api = entry.api
+                if client is not None and not self._bind_once(entry, client):
+                    mismatch = True
+                else:
+                    entry.last_used = now
+                    self._entries.move_to_end(key)
+                    api = entry.api
         self._detach_entries(evicted)
+        if mismatch:
+            raise ValueError(CLIENT_MISMATCH_MESSAGE)
         return api
+
+    def _bind_once(self, entry: _Entry, client: str) -> bool:
+        """Bind a client id to a session exactly once.
+
+        Returns False when the supplied id differs from the bound id.
+        A non-public session created without an identity (bound to
+        ``local``) may adopt the first real client id once; public
+        sessions never do, because they are created with a client.
+        """
+
+        bound = entry.api._client_id
+        if client == bound:
+            return True
+        if bound == "local" and not self._public_web:
+            entry.api._bind_client(client)
+            return True
+        return False
 
     def prune_expired(self) -> int:
         """Evict idle sessions past ``idle_ttl`` and return the number dropped."""
@@ -224,9 +246,9 @@ class SessionManager:
                     entry = _Entry(self._create_api(client or "local", key), now)
                     self._entries[key] = entry
                     evicted.extend(self._evict(now))
-            elif client is not None:
-                # A reload or SSE reconnect may arrive without the client header first.
-                entry.api._bind_client(client)
+            elif client is not None and not self._bind_once(entry, client):
+                # Never silently move a live session to a different client.
+                error = CLIENT_MISMATCH_MESSAGE
             if entry is not None:
                 if key in self._entries:
                     entry.last_used = now

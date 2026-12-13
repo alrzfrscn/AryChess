@@ -478,6 +478,9 @@ matrix filtering and row jumps, key moments via buttons and `K` / `Shift+K` /
   a tree.
 - The archive is a local SQLite file (`state/arychess.db`); the analysis
   cache still lives in memory for the lifetime of the API object.
+- In public web mode, archived games are automatically deleted 60 days after
+  their last update and may be removed sooner if global capacity limits are
+  reached (`ARYCHESS_MAX_TOTAL_GAMES`, `ARYCHESS_MAX_TOTAL_TRACKED_PLAYERS`).
 - Review continuations are capped at 8 plies, and estimated Elo is a heuristic.
 - The HTTP API is for local development and is bound to `127.0.0.1`; it is not
   a remote service.

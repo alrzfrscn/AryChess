@@ -64,6 +64,19 @@ _LIST_COLUMNS = tuple(
     column for column in GAME_COLUMNS if column not in {"moves_json", "headers_json"}
 )
 
+_EXTERNAL_COLUMNS = (
+    "id", "client_id", "player_key", "platform", "username", "external_id",
+    "url", "played_at", "time_class", "time_control", "rated", "white_name",
+    "black_name", "white_rating", "black_rating", "player_color",
+    "player_result", "result", "termination", "opening_eco", "opening_name",
+    "total_plies", "pgn", "analyzed", "player_accuracy", "opponent_accuracy",
+    "player_acpl", "player_estimated_elo", "opening_accuracy",
+    "middlegame_accuracy", "endgame_accuracy", "brilliant_count", "great_count",
+    "best_count", "inaccuracy_count", "mistake_count", "miss_count",
+    "blunder_count", "review_preset", "review_signature", "archived_game_id",
+    "analyzed_at",
+)
+
 # A plain re-archive (opening another game) carries no review metrics.  Keep the
 # values a completed review already stored instead of overwriting them with NULL.
 _REVIEW_COLUMNS = frozenset(
@@ -385,10 +398,14 @@ class GameStore:
             where.append("mode = ?")
             params.append(mode)
         if query:
-            needle = f"%{query.strip()}%"
+            escaped = (
+                query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            )
+            needle = f"%{escaped}%"
             where.append(
-                "(white_name LIKE ? OR black_name LIKE ? OR event LIKE ? "
-                "OR opening_name LIKE ? OR opening_eco LIKE ?)"
+                "(white_name LIKE ? ESCAPE '\\' OR black_name LIKE ? ESCAPE '\\' "
+                "OR event LIKE ? ESCAPE '\\' "
+                "OR opening_name LIKE ? ESCAPE '\\' OR opening_eco LIKE ? ESCAPE '\\')"
             )
             params.extend([needle, needle, needle, needle, needle])
         clause = f" WHERE {' AND '.join(where)}" if where else ""
@@ -421,19 +438,23 @@ class GameStore:
         mode: str | None = None,
         query: str | None = None,
         client_id: str | None = None,
+        include_pgn: bool = True,
     ) -> tuple[list[dict[str, Any]], int]:
         clause, params = self._filter_clause(
             client_id=client_id, mode=mode, query=query
         )
         limit = max(1, min(int(limit), 500))
         offset = max(0, int(offset))
+        columns = _LIST_COLUMNS if include_pgn else tuple(
+            column for column in _LIST_COLUMNS if column != "pgn"
+        )
         with self._lock:
             total = int(
                 self._conn.execute(f"SELECT COUNT(*) FROM games{clause}", params).fetchone()[0]
             )
             rows = self._conn.execute(
-                f"SELECT {', '.join(_LIST_COLUMNS)} FROM games{clause} "
-                "ORDER BY updated_at DESC, created_at DESC LIMIT ? OFFSET ?",
+                f"SELECT {', '.join(columns)} FROM games{clause} "
+                "ORDER BY updated_at DESC, created_at DESC, game_id DESC LIMIT ? OFFSET ?",
                 [*params, limit, offset],
             ).fetchall()
         return [dict(row) for row in rows], total
@@ -491,21 +512,53 @@ class GameStore:
             self._conn.commit()
             return int(cursor.rowcount)
 
-    def vacuum(self) -> None:
-        """Reclaim free pages outside request paths (scheduled maintenance only)."""
+    def prune_oldest_games(self, max_total_games: int) -> int:
+        """Delete the oldest games (cascading reviews) beyond a global cap."""
 
-        if self.path == ":memory:":
-            return
-        try:
-            conn = sqlite3.connect(str(self.path), timeout=5.0)
-            try:
-                conn.execute("VACUUM")
-            finally:
-                conn.close()
-        except sqlite3.Error:
-            # shortcut: a busy database keeps its free pages until the next
-            # maintenance pass; never fail callers over it.
-            pass
+        cap = max(0, int(max_total_games))
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM games WHERE game_id IN ("
+                "SELECT game_id FROM games "
+                "ORDER BY COALESCE(updated_at, created_at, '') DESC, rowid DESC "
+                "LIMIT -1 OFFSET ?)",
+                (cap,),
+            )
+            self._conn.commit()
+            return int(cursor.rowcount)
+
+    def prune_old_tracked_players(self, max_age_days: int = 60) -> int:
+        """Delete tracked players (cascading external games) idle too long."""
+
+        days = max(0, int(max_age_days))
+        cutoff = (
+            (datetime.now(timezone.utc) - timedelta(days=days))
+            .isoformat(timespec="seconds")
+            .replace("+00:00", "Z")
+        )
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM tracked_players "
+                "WHERE COALESCE(last_synced_at, created_at, '') < ?",
+                (cutoff,),
+            )
+            self._conn.commit()
+            return int(cursor.rowcount)
+
+    def prune_oldest_tracked_players(self, max_total_players: int) -> int:
+        """Delete the oldest tracked players (cascading) beyond a global cap."""
+
+        cap = max(0, int(max_total_players))
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM tracked_players WHERE player_key IN ("
+                "SELECT player_key FROM tracked_players "
+                "ORDER BY COALESCE(last_synced_at, created_at, '') DESC, rowid DESC "
+                "LIMIT -1 OFFSET ?)",
+                (cap,),
+            )
+            self._conn.commit()
+            return int(cursor.rowcount)
 
     # -- reviews ---------------------------------------------------------
     @staticmethod
@@ -904,6 +957,7 @@ class GameStore:
         time_class: str | None = None,
         analyzed_only: bool | None = None,
         limit: int = 100,
+        include_pgn: bool = True,
     ) -> list[dict[str, Any]]:
         where = ["player_key = ?"]
         params: list[Any] = [str(player_key)]
@@ -918,9 +972,13 @@ class GameStore:
         elif analyzed_only is False:
             where.append("analyzed = 0")
         clean_limit = max(1, min(int(limit), 200))
+        columns = _EXTERNAL_COLUMNS if include_pgn else tuple(
+            column for column in _EXTERNAL_COLUMNS if column != "pgn"
+        )
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM external_games WHERE {' AND '.join(where)} "
+                f"SELECT {', '.join(columns)} FROM external_games "
+                f"WHERE {' AND '.join(where)} "
                 "ORDER BY COALESCE(played_at, '') DESC, rowid DESC LIMIT ?",
                 [*params, clean_limit],
             ).fetchall()

@@ -265,6 +265,96 @@ def test_fetch_offset_pagination() -> None:
         fetch_external_player("chesscom", "TestHero", offset=-1, http_get=_mock_chesscom_http)
 
 
+def _mock_chesscom_many_archives_http(count: int, pgn_by_index: dict[int, str] | None = None):
+    def http_get(url: str, headers: dict[str, str]) -> tuple[int, str]:
+        if url.endswith("/pub/player/testhero"):
+            return 200, json.dumps(
+                {"username": "TestHero", "url": "https://www.chess.com/member/TestHero"}
+            )
+        if url.endswith("/pub/player/testhero/stats"):
+            return 200, "{}"
+        if url.endswith("/pub/player/testhero/games/archives"):
+            return 200, json.dumps(
+                {
+                    "archives": [
+                        f"https://api.chess.com/pub/player/testhero/games/m{i}"
+                        for i in range(count)
+                    ]
+                }
+            )
+        if "/games/m" in url:
+            index = int(url.rsplit("/m", 1)[1])
+            pgn = (pgn_by_index or {}).get(index, _SAMPLE_PGN_1)
+            return 200, json.dumps(
+                {
+                    "games": [
+                        {
+                            "url": f"https://www.chess.com/game/live/80000{index}",
+                            "pgn": pgn,
+                            "time_control": "600",
+                            "end_time": 1796800000 + index,
+                            "rated": True,
+                            "time_class": "rapid",
+                            "rules": "chess",
+                            "white": {"username": "TestHero", "rating": 1820, "result": "win"},
+                            "black": {"username": "RivalOne", "rating": 1790, "result": "checkmated"},
+                        }
+                    ]
+                }
+            )
+        return 404, "{}"
+
+    return http_get
+
+
+def test_chesscom_offset_walk_is_capped_and_partial() -> None:
+    fetched = fetch_external_player(
+        "chesscom",
+        "TestHero",
+        limit=10,
+        offset=10,
+        http_get=_mock_chesscom_many_archives_http(20),
+    )
+    assert fetched["partial"] is True
+    assert fetched["skipped_count"] == 0
+    # 12 archives scanned: 10 skipped by offset, 2 collected.
+    assert len(fetched["games"]) == 2
+
+
+def test_chesscom_fetch_deadline_returns_partial(monkeypatch) -> None:
+    monkeypatch.setattr(external_games, "_FETCH_DEADLINE_SECONDS", -1.0)
+    fetched = fetch_external_player(
+        "chesscom",
+        "TestHero",
+        limit=5,
+        offset=1,
+        http_get=_mock_chesscom_many_archives_http(20),
+    )
+    assert fetched["partial"] is True
+    assert fetched["games"] == []
+
+
+def test_oversized_commented_pgn_is_stripped_and_counted() -> None:
+    from arychess.engine.pgn_io import MAX_PGN_BYTES
+
+    commented = _SAMPLE_PGN_1 + " {" + ("x" * 200_000) + "}"
+    assert len(commented.encode()) > MAX_PGN_BYTES
+    still_oversized = _SAMPLE_PGN_1 + " " + ("e4 " * 60_000)
+    fetched = fetch_external_player(
+        "chesscom",
+        "TestHero",
+        limit=10,
+        http_get=_mock_chesscom_many_archives_http(
+            2, pgn_by_index={0: commented, 1: still_oversized}
+        ),
+    )
+    assert fetched["skipped_count"] == 1
+    assert len(fetched["games"]) == 1
+    stored = fetched["games"][0]["pgn"]
+    assert len(stored.encode("utf-8", errors="ignore")) <= MAX_PGN_BYTES
+    assert "xxxx" not in stored
+
+
 def test_fetch_external_errors() -> None:
     with pytest.raises(PlayerNotFoundError):
         fetch_external_player("chesscom", "missing", http_get=lambda u, h: (404, "{}"))

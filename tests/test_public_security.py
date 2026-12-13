@@ -408,6 +408,12 @@ def test_public_web_http_enforces_max_rooms_and_rejects_oversized_pgn(
         first = _post_json(server, "create_room", session="s1", client="c1")
         assert first["ok"] is True
 
+        # A waiting room may be evicted at capacity, but an active one never is:
+        # seat Black so the only room is active, then creation must be refused.
+        code = first["data"]["room"]["room_id"]
+        joined = _post_json(server, "join_room", code, session="s2", client="c2")
+        assert joined["ok"] is True
+
         second = _post_json(server, "create_room", session="s2", client="c2")
         assert second["ok"] is False
         assert second["error"]["code"] == "invalid_input"

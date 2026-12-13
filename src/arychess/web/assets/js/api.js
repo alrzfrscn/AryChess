@@ -65,6 +65,7 @@ function storedToken(storage, key, legacyKey) {
 /** Stable per browser; archive scoping and share links key off this. */
 export const clientId = storedToken(window.localStorage, CLIENT_KEY, "chess_master_client_id");
 export const clientStorageKey = CLIENT_KEY;
+export const sessionStorageKey = SESSION_KEY;
 /** Per tab, so two tabs never share a board. */
 export const sessionId = storedToken(window.sessionStorage, SESSION_KEY, "chess_master_session_id");
 

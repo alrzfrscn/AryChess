@@ -64,11 +64,36 @@ def test_session_manager_isolates_boards_and_reuses_facades(tmp_path) -> None:
         assert state_a["total_plies"] == state_b["total_plies"] == 1
         assert session_a.client_id == "client-a"
         assert session_b.client_id == "client-b"
-        # A reload may arrive from the same tab; its identity follows the header.
+        # A reload may arrive without the client header; that is fine.
         manager.api_for("session-a")
         assert session_a.client_id == "client-a"
-        manager.api_for("session-a", "client-c")
-        assert session_a.client_id == "client-c"
+        # A different client id on the same live session is rejected, never
+        # silently rebound (identity takeover guard).
+        with pytest.raises(ValueError, match="different client"):
+            manager.api_for("session-a", "client-c")
+        assert session_a.client_id == "client-a"
+        with pytest.raises(ValueError, match="different client"):
+            manager.peek("session-a", "client-c")
+        assert session_a.client_id == "client-a"
+    finally:
+        manager.close()
+
+
+def test_session_client_mismatch_does_not_cross_archive_ownership(tmp_path) -> None:
+    manager = SessionManager(db_path=tmp_path / "iso.db", public_web=True)
+    try:
+        alice = manager.api_for("tab-alice", "alice")
+        assert alice.new_game("pass_play")["ok"] is True
+        assert alice.make_move("e4")["ok"] is True
+        assert alice.make_move("e5")["ok"] is True
+        saved = alice.save_current_game()["data"]
+        assert saved["saved"] is True
+        # Mallory knows/guesses the tab id but not Alice's client id.
+        with pytest.raises(ValueError, match="different client"):
+            manager.api_for("tab-alice", "mallory")
+        mallory = manager.api_for("tab-mallory", "mallory")
+        rows = mallory.list_archived_games()["data"]["games"]
+        assert rows == []
     finally:
         manager.close()
 

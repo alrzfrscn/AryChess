@@ -1,6 +1,6 @@
 /** Local archive dashboard: KPI strip, performance trend, filters and actions. */
 
-import { bridgeMode, call, clientId, clientStorageKey, errorMessage, shareGameUrl } from "./api.js";
+import { bridgeMode, call, clientId, clientStorageKey, errorMessage, sessionStorageKey, shareGameUrl } from "./api.js";
 import { getLang, t, translateColor, translateErrorMessage } from "./i18n.js";
 import { askConfirm, copyText, downloadText, el, svgEl, toast } from "./ui.js";
 
@@ -94,6 +94,7 @@ export class HistoryPanel {
       emptyTitle: document.querySelector("#history-empty .move-empty-title"),
       emptyCopy: document.querySelector("#history-empty .move-empty-copy"),
       dbSize: document.getElementById("history-db-size"),
+      retentionNote: document.getElementById("history-retention-note"),
       dbLabel: document.getElementById("history-db-label"),
       dbPath: document.getElementById("history-db-path"),
       copyPath: document.getElementById("btn-history-copy-path"),
@@ -473,12 +474,16 @@ export class HistoryPanel {
       this.refs.copyPath.hidden = hidePath;
     }
     if (this.refs.dbSize) this.refs.dbSize.textContent = formatBytes(info.size_bytes);
+    if (this.refs.retentionNote) {
+      this.refs.retentionNote.hidden = !this.isPublicWeb();
+      this.refs.retentionNote.textContent = t("history.retention_note");
+    }
   }
 
   async act(action, row) {
     if (this.busy) return;
     if (action === "pgn") {
-      this.exportGame(row);
+      await this.exportGame(row);
       return;
     }
     if (action === "fen") {
@@ -495,7 +500,7 @@ export class HistoryPanel {
       const copied = await copyText(url);
       this.notify({
         title: copied ? t("review.share_title") : t("import.copy_unavailable"),
-        description: copied ? url : t("import.manual_copy"),
+        description: copied ? `${url} ${t("review.share_copy")}` : `${url} ${t("import.manual_copy")}`,
         kind: copied ? "success" : "warning",
       });
       return;
@@ -525,12 +530,21 @@ export class HistoryPanel {
     }
   }
 
-  exportGame(row) {
-    if (!row.pgn) {
+  async exportGame(row) {
+    let pgn = row.pgn;
+    if (!pgn) {
+      try {
+        const fetched = await call("export_archive_pgn", [row.game_id]);
+        pgn = fetched?.pgn || "";
+      } catch {
+        pgn = "";
+      }
+    }
+    if (!pgn) {
       this.notify({ title: t("history.no_pgn"), description: t("history.no_pgn_copy"), kind: "warning" });
       return;
     }
-    downloadText(pgnName(row), row.pgn);
+    downloadText(pgnName(row), pgn);
     this.notify({ title: t("history.exported_one"), description: pgnName(row), kind: "success" });
   }
 
@@ -579,12 +593,16 @@ export class HistoryPanel {
 
   restoreArchiveKey() {
     const raw = (this.refs.archiveKeyInput?.value || "").trim();
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(raw) || raw === "local") {
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(raw) || raw.toLowerCase() === "local") {
       this.notify({ title: t("history.archive_key_invalid"), kind: "error" });
       return;
     }
     try { window.localStorage.setItem(clientStorageKey, raw); }
     catch { this.notify({ title: t("history.archive_key_invalid"), kind: "error" }); return; }
+    try {
+      window.sessionStorage.removeItem(sessionStorageKey);
+      window.sessionStorage.removeItem("chess_master_session_id");
+    } catch { /* reload below still picks up a fresh session token */ }
     this.notify({ title: t("history.archive_key_saved"), kind: "success" });
     window.setTimeout(() => window.location.reload(), 350);
   }

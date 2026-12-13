@@ -67,7 +67,9 @@ def test_terminal_game_is_auto_saved(api: AryChessApi) -> None:
     assert row["result"] == "0-1"
     assert row["total_plies"] == 4
     assert row["white_name"] == "Morphy"
-    assert "Qh4#" in row["pgn"]
+    assert "pgn" not in row
+    exported = api.export_archive_pgn([row["game_id"]])["data"]["pgn"]
+    assert "Qh4#" in exported
     assert archive["stats"]["black_wins"] == 1
     assert archive["db_info"]["path"].endswith("archive.db")
     assert archive["db_info"]["size_bytes"] > 0
@@ -81,7 +83,9 @@ def test_pgn_import_is_auto_saved(api: AryChessApi) -> None:
     assert row["game_id"] == state["game_id"]
     assert row["source"] == "pgn"
     assert row["total_plies"] == state["total_plies"]
-    assert "Paul Morphy" in row["pgn"]
+    assert "pgn" not in row
+    exported = api.export_archive_pgn([row["game_id"]])["data"]["pgn"]
+    assert "Paul Morphy" in exported
 
 
 def test_save_current_game_is_idempotent(api: AryChessApi) -> None:
@@ -523,7 +527,7 @@ def test_quota_prunes_oldest_games_with_cascading_reviews(tmp_path: Path) -> Non
         store.close()
 
 
-def test_prune_old_games_and_clear_does_not_vacuum(tmp_path: Path, monkeypatch) -> None:
+def test_prune_old_games_and_clear(tmp_path: Path) -> None:
     from arychess.storage.db import GameStore
 
     store = GameStore(tmp_path / "retention.db")
@@ -555,20 +559,123 @@ def test_prune_old_games_and_clear_does_not_vacuum(tmp_path: Path, monkeypatch) 
         assert store.get_review("stale-1") is None
         assert store.get_game("fresh-1") is not None
 
-        called = False
-
-        def fail_vacuum() -> None:
-            nonlocal called
-            called = True
-            raise AssertionError("clear_game_archive must not invoke vacuum")
-
-        monkeypatch.setattr(store, "vacuum", fail_vacuum)
         cleared = api.clear_game_archive()["data"]
         assert cleared["deleted"] == 1
-        assert called is False
-        assert not hasattr(api, "vacuum")
+        assert not hasattr(store, "vacuum")
     finally:
         api._detach()
+        store.close()
+
+
+def test_list_games_search_escapes_like_wildcards(tmp_path: Path) -> None:
+    from arychess.storage.db import GameStore
+
+    store = GameStore(tmp_path / "like.db")
+    try:
+        store.upsert_game({"game_id": "g-percent", "client_id": "c1", "white_name": "100% Hero", "pgn": "1. e4 *"})
+        store.upsert_game({"game_id": "g-plain", "client_id": "c1", "white_name": "1000 Hero", "pgn": "1. e4 *"})
+        store.upsert_game({"game_id": "g-under", "client_id": "c1", "white_name": "A_B", "pgn": "1. e4 *"})
+        store.upsert_game({"game_id": "g-x", "client_id": "c1", "white_name": "AXB", "pgn": "1. e4 *"})
+
+        rows, total = store.list_games(query="%", client_id="c1")
+        assert total == 1
+        assert [row["game_id"] for row in rows] == ["g-percent"]
+
+        rows, total = store.list_games(query="_", client_id="c1")
+        assert total == 1
+        assert [row["game_id"] for row in rows] == ["g-under"]
+    finally:
+        store.close()
+
+
+def test_prune_oldest_games_global_cap_cascades_reviews(tmp_path: Path) -> None:
+    from arychess.storage.db import GameStore
+
+    store = GameStore(tmp_path / "caps.db")
+    try:
+        for i in range(1, 6):
+            stamp = f"2026-01-0{i}T00:00:00Z"
+            store.upsert_game(
+                {
+                    "game_id": f"g{i}",
+                    "client_id": f"client-{i}",
+                    "created_at": stamp,
+                    "updated_at": stamp,
+                    "pgn": "1. e4 *",
+                }
+            )
+            store.save_review(
+                f"g{i}",
+                signature=f"sig-{i}",
+                preset="fast",
+                schema_version=2,
+                report={"game_id": f"g{i}"},
+                client_id=f"client-{i}",
+            )
+
+        assert store.prune_oldest_games(2) == 3
+        assert store.get_game("g1") is None
+        assert store.get_game("g3") is None
+        assert store.get_game("g4") is not None
+        assert store.get_game("g5") is not None
+        assert store.get_review("g2") is None
+        assert store.get_review("g5") is not None
+        assert store.list_games(limit=10)[1] == 2
+    finally:
+        store.close()
+
+
+def test_prune_tracked_players_global_caps_cascade_external_games(tmp_path: Path) -> None:
+    from arychess.storage.db import GameStore
+
+    store = GameStore(tmp_path / "player-caps.db")
+    try:
+        old = store.upsert_tracked_player(
+            {"platform": "chesscom", "username": "OldHero"},
+            client_id="client-a",
+            max_players_per_client=None,
+        )
+        fresh = store.upsert_tracked_player(
+            {"platform": "chesscom", "username": "NewHero"},
+            client_id="client-b",
+            max_players_per_client=None,
+        )
+        store.upsert_external_games(
+            old["player_key"],
+            [{"platform": "chesscom", "username": "OldHero", "external_id": "e-old", "pgn": "1. e4 *"}],
+            client_id="client-a",
+        )
+        store.upsert_external_games(
+            fresh["player_key"],
+            [{"platform": "chesscom", "username": "NewHero", "external_id": "e-new", "pgn": "1. e4 *"}],
+            client_id="client-b",
+        )
+        with store._lock:
+            store._conn.execute(
+                "UPDATE tracked_players SET last_synced_at = '2020-01-01T00:00:00Z', "
+                "created_at = '2020-01-01T00:00:00Z' WHERE player_key = ?",
+                (old["player_key"],),
+            )
+            store._conn.commit()
+
+        assert store.prune_old_tracked_players(60) == 1
+        assert store.get_tracked_player(old["player_key"]) is None
+        assert store.list_external_games(old["player_key"]) == []
+        assert store.get_tracked_player(fresh["player_key"]) is not None
+        assert len(store.list_external_games(fresh["player_key"])) == 1
+
+        third = store.upsert_tracked_player(
+            {"platform": "lichess", "username": "ThirdHero"},
+            client_id="client-c",
+            max_players_per_client=None,
+        )
+        assert store.prune_oldest_tracked_players(1) == 1
+        remaining = [
+            store.get_tracked_player(fresh["player_key"]),
+            store.get_tracked_player(third["player_key"]),
+        ]
+        assert sum(row is not None for row in remaining) == 1
+    finally:
         store.close()
 
 

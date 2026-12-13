@@ -589,6 +589,7 @@ def search_results_from_payload(
     if not isinstance(payload, Mapping):
         raise ValueError("Client evaluations must be an object keyed by position.")
     results: dict[int, ReviewSearchResult] = {}
+    boards = _replay(request)
     for key, raw in payload.items():
         index = _coerce_int(key, "Client evaluation key")
         if index < 0 or index > len(request.moves):
@@ -609,6 +610,43 @@ def search_results_from_payload(
         ]
         if not normalized:
             continue
+        board = boards[index]
+        if _terminal_result(board) is None:
+            for line in normalized:
+                uci = line.get("uci")
+                if not uci:
+                    raise ValueError("Engine line move is not legal in this position.")
+                try:
+                    move = chess.Move.from_uci(str(uci))
+                except ValueError as exc:
+                    raise ValueError(
+                        "Engine line move is not legal in this position."
+                    ) from exc
+                if move not in board.legal_moves:
+                    raise ValueError("Engine line move is not legal in this position.")
+                line["san"] = board.san(move)
+                pv = line.get("pv_uci") or []
+                if pv and pv[0] != uci:
+                    raise ValueError("Engine line move is not legal in this position.")
+                replay = board.copy()
+                for pv_uci in pv:
+                    try:
+                        pv_move = chess.Move.from_uci(str(pv_uci))
+                    except ValueError as exc:
+                        raise ValueError(
+                            "Engine line move is not legal in this position."
+                        ) from exc
+                    if pv_move not in replay.legal_moves:
+                        raise ValueError(
+                            "Engine line move is not legal in this position."
+                        )
+                    replay.push(pv_move)
+                if line.get("mate") is not None:
+                    line["win_prob_white"] = 100.0 if line["mate"] > 0 else 0.0
+                elif line.get("score_cp") is not None:
+                    line["win_prob_white"] = review_win_probability(line["score_cp"])
+                else:
+                    raise ValueError("An engine line needs a score or a mate distance.")
         raw_depth = raw.get("depth")
         depth = _coerce_int(raw_depth, "Client evaluation depth") if raw_depth is not None else request.base_depth
         if depth == 0:
@@ -900,7 +938,10 @@ def _classify_all(
             evals,
             previous,
             before_previous,
-            confirm_position=(int(record["ply"]) - 1) in confirmed_positions,
+            confirm_position=(
+                (int(record["ply"]) - 1) in confirmed_positions
+                and int(record["ply"]) in confirmed_positions
+            ),
         )
 
 
@@ -959,12 +1000,15 @@ def run_game_review(
     engine_name: str = "Stockfish",
     engine_version: str | None = None,
     confirm: bool = True,
+    confirm_evals: Mapping[int, Any] | None = None,
 ) -> dict[str, Any]:
     """Run the two-pass review and return the versioned report payload.
 
     Pass ``confirm=False`` when the caller has first-pass evaluations only;
     Brilliant/Great candidates then stay visibly unconfirmed instead of being
-    re-searched at a depth the callbacks cannot supply.
+    re-searched at a depth the callbacks cannot supply.  Pass
+    ``confirm_evals`` to run Pass 2 partially: positions missing from the
+    mapping stay unconfirmed instead of cancelling the review.
     """
 
     if not isinstance(request, ReviewRequest):
@@ -1046,6 +1090,13 @@ def run_game_review(
                 wanted.add(ply)
             wanted -= confirmed_positions
             wanted = {index for index in wanted if 0 <= index <= total_plies}
+            if confirm_evals is not None:
+                wanted = {
+                    index
+                    for index in wanted
+                    if _terminal_result(boards[index]) is not None
+                    or index in confirm_evals
+                }
             if not wanted:
                 break
             progress.add_total(len(wanted))

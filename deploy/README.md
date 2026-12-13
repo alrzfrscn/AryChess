@@ -61,7 +61,14 @@ curl -fsS http://127.0.0.1:8000/api/health
 | `ARYCHESS_IDLE_TTL` | `1800` | Idle session/room expiry in seconds (30 minutes). |
 | `ARYCHESS_MAX_GAMES_PER_CLIENT` | `100` | Maximum archived games retained per `X-Chess-Client` ID. |
 | `ARYCHESS_RATE_LIMIT` | enabled (`!= "0"`) | Set to `0` to disable the built-in per-IP Python rate limiter. |
-| `ARYCHESS_FORWARDED_ALLOW_IPS` | `*` (`Dockerfile`) / `172.16.0.0/12,10.0.0.0/8,127.0.0.1` (`prod`) | Trusted proxy IPs for `--proxy-headers` (`X-Forwarded-For`). |
+| `ARYCHESS_FORWARDED_ALLOW_IPS` | `""` (`Dockerfile`) / `172.16.0.0/12,10.0.0.0/8,127.0.0.1` (`prod`) | Trusted proxy IPs for `--proxy-headers` (`X-Forwarded-For`). Empty in the base image means proxy headers are disabled unless a deploy sets it. |
+| `ARYCHESS_MAX_TOTAL_GAMES` | `10000` | Global cap on archived games in public mode; oldest games are pruned first. |
+| `ARYCHESS_MAX_TOTAL_TRACKED_PLAYERS` | `2000` | Global cap on tracked players in public mode; oldest players are pruned first. |
+
+> **Retention:** In public web mode, archived games are automatically deleted
+> 60 days after their last update (and tracked players idle that long are
+> pruned too). Global capacity caps (`ARYCHESS_MAX_TOTAL_GAMES`,
+> `ARYCHESS_MAX_TOTAL_TRACKED_PLAYERS`) may remove the oldest rows sooner.
 
 ## 4. Why `--workers 1` Is Required
 

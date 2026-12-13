@@ -499,7 +499,7 @@ export class ReviewPanel {
     const presetKey = `review.preset_${String(report.preset || this.preset || "standard").toLowerCase()}`;
     const presetName = t(presetKey) === presetKey ? report.preset_label || "Standard" : t(presetKey);
     if (this.refs.dashboardPreset) {
-      this.refs.dashboardPreset.textContent = `${presetName} · ${t("review.preset_depth", { depth: report.engine?.depth || 14 })}`;
+      this.refs.dashboardPreset.textContent = `${presetName} · ${t("review.preset_depth", { depth: report.engine?.depth || 14 })}${report.engine?.self_reported === true || report.engine?.source === "client_wasm" ? ` · ${t("review.self_reported")}` : ""}`;
     }
     if (this.refs.dashboardSub) {
       const keyCount = report.key_moments?.length || 0;
@@ -1365,7 +1365,7 @@ export class ReviewPanel {
     const copied = await copyText(url);
     toast({
       title: copied ? t("review.share_title") : t("import.copy_unavailable"),
-      description: copied ? url : t("review.share_copy"),
+      description: `${url} ${t("review.share_copy")}`,
       kind: copied ? "success" : "warning",
     });
   }
@@ -1467,6 +1467,9 @@ export class ReviewPanel {
       .replace(/-/g, ".");
     write(date, 1140, 58, 13, 500, "#b2bcc6", "right", mono);
     write(game.mode_label || "AryChess game", 1140, 82, 13, 500, "#8d99a5", "right", mono);
+    if (report.engine?.self_reported === true || report.engine?.source === "client_wasm") {
+      write(t("review.self_reported"), 1140, 106, 13, 600, "#e8c15a", "right", mono);
+    }
 
     round(60, 124, 1080, 52, 12, "rgba(95, 215, 164, 0.06)", "rgba(95, 215, 164, 0.18)");
     write(opening.eco || "—", 82, 157, 16, 600, "#5fd7a4", "left", mono);

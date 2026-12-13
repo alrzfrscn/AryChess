@@ -24,7 +24,7 @@ from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote
 
 import anyio
 import chess
@@ -62,7 +62,14 @@ from arychess.bridge.api import (
     stateless_search_openings,
     stateless_set_analysis_options,
 )
-from arychess.bridge.rooms import DEFAULT_MAX_ROOMS, RoomManager
+from arychess.bridge.http_security import (
+    PUBLIC_ALLOWED_METHODS,
+    origin_matches_host,
+    reject_json_constant,
+    session_error,
+    valid_public_client,
+)
+from arychess.bridge.rooms import DEFAULT_MAX_ROOMS, RoomManager, archive_room_game
 from arychess.bridge.sessions import (
     SessionManager,
     is_valid_client_id,
@@ -120,50 +127,7 @@ _ROOM_BROADCAST_METHODS = frozenset(
         "rematch_room",
     }
 )
-_PUBLIC_ALLOWED_METHODS = frozenset(
-    {
-        "new_game",
-        "reset_game",
-        "load_pgn",
-        "load_fen",
-        "make_move",
-        "navigate_ply",
-        "get_game_state",
-        "export_pgn",
-        "get_api_info",
-        "get_samples",
-        "get_drills",
-        "start_drill",
-        "engine_poll",
-        "set_analysis_options",
-        "get_engine_status",
-        "get_game_review",
-        "prepare_client_review",
-        "find_review_confirm_positions",
-        "complete_client_review",
-        "save_current_game",
-        "list_archived_games",
-        "load_archived_game",
-        "delete_archived_game",
-        "clear_game_archive",
-        "export_archive_pgn",
-        "get_opening_explorer",
-        "search_openings",
-        "create_room",
-        "join_room",
-        "rematch_room",
-        "resign_game",
-        "offer_or_accept_draw",
-        "fetch_external_player",
-        "list_tracked_players",
-        "get_player_monitor",
-        "delete_tracked_player",
-        "load_external_game",
-        "prepare_external_review",
-        "find_external_confirm_positions",
-        "complete_external_review",
-    }
-)
+_PUBLIC_ALLOWED_METHODS = PUBLIC_ALLOWED_METHODS
 _ALL_API_METHODS = frozenset(
     name
     for name in dir(AryChessApi)
@@ -210,52 +174,9 @@ _MIME_TYPES: dict[str, str] = {
 _LONG_CACHE_PREFIXES = ("assets/fonts/", "assets/pieces/", "assets/vendor/")
 
 
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"Invalid JSON constant: {token}")
-
-
-def _valid_public_client(raw: str) -> bool:
-    return is_valid_client_id(raw) and raw.lower() != "local"
-
-
-def _split_host_port(netloc: str, default_port: int | None) -> tuple[str, int | None] | None:
-    text = netloc.strip().lower()
-    if not text or "@" in text:
-        return None
-    if text.startswith("["):
-        end = text.find("]")
-        if end == -1:
-            return None
-        host = text[: end + 1]
-        rest = text[end + 1 :]
-        if not rest:
-            return host, default_port
-        if not rest.startswith(":") or not rest[1:].isdigit():
-            return None
-        return host, int(rest[1:])
-    if ":" in text:
-        host, port_str = text.rsplit(":", 1)
-        if not host or not port_str.isdigit():
-            return None
-        return host, int(port_str)
-    return text, default_port
-
-
-def _origin_matches_host(origin: str, host: str) -> bool:
-    raw_origin = origin.strip()
-    raw_host = host.strip().lower()
-    if not raw_origin or raw_origin.lower() == "null" or not raw_host:
-        return False
-    parsed = urlparse(raw_origin)
-    scheme = parsed.scheme.lower()
-    if scheme not in {"http", "https"} or not parsed.netloc:
-        return False
-    default_port = 80 if scheme == "http" else 443
-    origin_hp = _split_host_port(parsed.netloc, default_port)
-    host_hp = _split_host_port(raw_host, default_port)
-    if origin_hp is None or host_hp is None:
-        return False
-    return origin_hp == host_hp
+_reject_json_constant = reject_json_constant
+_valid_public_client = valid_public_client
+_origin_matches_host = origin_matches_host
 
 
 def _encode_json(payload: Any) -> bytes:
@@ -526,6 +447,8 @@ async def _maintenance_loop(
     public_web: bool,
     interval_seconds: float = _MAINTENANCE_INTERVAL_SECONDS,
     hub: RoomHub | None = None,
+    max_total_games: int | None = None,
+    max_total_tracked_players: int | None = None,
 ) -> None:
     try:
         while True:
@@ -553,6 +476,22 @@ async def _maintenance_loop(
                     pruned_games = await anyio.to_thread.run_sync(
                         sessions.store.prune_old_games, _ARCHIVE_MAX_AGE_DAYS
                     )
+                    store = sessions.store
+
+                    def _prune_caps() -> int:
+                        dropped = 0
+                        if max_total_games is not None:
+                            dropped += store.prune_oldest_games(max_total_games)
+                        dropped += store.prune_old_tracked_players(
+                            _ARCHIVE_MAX_AGE_DAYS
+                        )
+                        if max_total_tracked_players is not None:
+                            dropped += store.prune_oldest_tracked_players(
+                                max_total_tracked_players
+                            )
+                        return dropped
+
+                    pruned_games += await anyio.to_thread.run_sync(_prune_caps)
                 if dropped_rooms or dropped_sessions or pruned_games:
                     logger.info(
                         "Maintenance pruned %s rooms, %s sessions, %s archived games",
@@ -575,6 +514,8 @@ def create_asgi_app(
     idle_ttl: float = _DEFAULT_IDLE_TTL,
     max_rooms: int = DEFAULT_MAX_ROOMS,
     max_games_per_client: int | None = DEFAULT_PUBLIC_MAX_GAMES,
+    max_total_games: int | None = 10_000,
+    max_total_tracked_players: int | None = 2_000,
     web_root: Path = WEB_ROOT,
     rate_limit: bool = True,
 ) -> Starlette:
@@ -594,14 +535,9 @@ def create_asgi_app(
             manager = _sessions_holder[0]
             if manager is None:
                 return
-            session = getattr(room, "session", None)
-            if session is None or int(getattr(session, "total_plies", 0) or 0) < 2:
-                return
-            manager.store.upsert_game(
-                {
-                    **session.to_archive(),
-                    "client_id": getattr(room, "white_client", "") or "local",
-                },
+            archive_room_game(
+                manager.store,
+                room,
                 max_games_per_client=max_games_per_client,
             )
         except Exception:
@@ -628,8 +564,20 @@ def create_asgi_app(
     _CACHED_SAMPLES_BYTES = _encode_json(stateless_get_samples())
     _CACHED_DRILLS_BYTES = _encode_json(stateless_get_drills())
     _CACHED_START_EXPLORE_BYTES = _encode_json(stateless_explore_openings())
-    _CACHED_INFO_BYTES: bytes | None = (
-        _encode_json(
+    _info_cache: dict[str, Any] = {"bytes": None, "at": 0.0}
+
+    def _public_info_bytes() -> bytes:
+        """Cached public /api/info, refreshed at most every 30 seconds.
+
+        Keeps the 200-concurrent-boot path fast while letting fields such
+        as the database size move again after startup.
+        """
+
+        now = time.monotonic()
+        cached = _info_cache["bytes"]
+        if cached is not None and now - float(_info_cache["at"]) < 30.0:
+            return cached
+        fresh = _encode_json(
             stateless_get_api_info(
                 public_web=True,
                 store=sessions.store,
@@ -638,9 +586,11 @@ def create_asgi_app(
                 stateless_get=True,
             )
         )
-        if resolved_public
-        else None
-    )
+        _info_cache["bytes"] = fresh
+        _info_cache["at"] = now
+        return fresh
+
+    _CACHED_INFO_BYTES: bytes | None = _public_info_bytes() if resolved_public else None
     _INITIAL_STATE_TEMPLATE: dict[str, Any] | None = (
         stateless_initial_game_state(public_web=True, worker=None)["data"]
         if resolved_public
@@ -669,7 +619,14 @@ def create_asgi_app(
     @asynccontextmanager
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         task = asyncio.create_task(
-            _maintenance_loop(sessions, rooms, public_web=resolved_public, hub=hub),
+            _maintenance_loop(
+                sessions,
+                rooms,
+                public_web=resolved_public,
+                hub=hub,
+                max_total_games=max_total_games,
+                max_total_tracked_players=max_total_tracked_players,
+            ),
             name="arychess-maintenance",
         )
         try:
@@ -714,8 +671,7 @@ def create_asgi_app(
                     "invalid_client",
                     "A valid non-local X-Chess-Client header is required.",
                 )
-            if _CACHED_INFO_BYTES is not None:
-                return _bytes_response(_CACHED_INFO_BYTES)
+            return _bytes_response(_public_info_bytes())
         payload = stateless_get_api_info(
             public_web=resolved_public,
             store=sessions.store,
@@ -881,8 +837,8 @@ def create_asgi_app(
                 else fallback_api_holder[0]
             )
         except ValueError as exc:
-            code = "invalid_client" if "client" in str(exc).lower() else "invalid_session"
-            return _error_response(400, code, str(exc))
+            status, code, message = session_error(exc)
+            return _error_response(status, code, message)
 
         # Zero-session boot & archive path when session doesn't exist yet.
         if existing is None:
@@ -893,8 +849,8 @@ def create_asgi_app(
                     return _bytes_response(_CACHED_SAMPLES_BYTES)
                 if method_name == "get_drills":
                     return _bytes_response(_CACHED_DRILLS_BYTES)
-                if method_name == "get_api_info" and _CACHED_INFO_BYTES is not None:
-                    return _bytes_response(_CACHED_INFO_BYTES)
+                if method_name == "get_api_info" and resolved_public:
+                    return _bytes_response(_public_info_bytes())
                 if method_name == "get_opening_explorer":
                     return _bytes_response(_CACHED_START_EXPLORE_BYTES)
             stateless_result, handled = await _dispatch_stateless(
@@ -915,12 +871,8 @@ def create_asgi_app(
                     sessions.api_for, session_raw, effective_client
                 )
             except ValueError as exc:
-                code = (
-                    "invalid_client"
-                    if "client" in str(exc).lower()
-                    else "invalid_session"
-                )
-                return _error_response(400, code, str(exc))
+                status, code, message = session_error(exc)
+                return _error_response(status, code, message)
         else:
             target = await anyio.to_thread.run_sync(_get_fallback_api)
 
@@ -1188,216 +1140,166 @@ async def _dispatch_stateless(
 ) -> tuple[dict[str, Any] | None, bool]:
     """Execute read-only / boot / archive methods without creating a session."""
 
+    def _info() -> dict[str, Any]:
+        return stateless_get_api_info(
+            public_web=public_web,
+            store=sessions.store,
+            worker=sessions._worker,
+            room_websocket=True,
+            stateless_get=True,
+        )
+
+    def _state() -> dict[str, Any]:
+        return stateless_initial_game_state(
+            public_web=public_web, worker=sessions._worker
+        )
+
+    def _opts(options: Any = None) -> dict[str, Any]:
+        return stateless_set_analysis_options(options, public_web=True)
+
+    def _review(full: bool = True) -> dict[str, Any]:
+        return stateless_get_game_review(full=full)
+
+    def _list(
+        limit: int = 50,
+        offset: int = 0,
+        mode: str | None = None,
+        query: str | None = None,
+        include_stats: bool = True,
+    ) -> dict[str, Any]:
+        return stateless_list_archived_games(
+            sessions.store,
+            client_id,
+            limit=limit,
+            offset=offset,
+            mode=mode,
+            query=query,
+            include_stats=include_stats,
+            public_web=public_web,
+        )
+
+    def _delete(game_id: str) -> dict[str, Any]:
+        return stateless_delete_archived_game(
+            sessions.store, client_id, game_id, public_web=public_web
+        )
+
+    def _clear() -> dict[str, Any]:
+        return stateless_clear_game_archive(
+            sessions.store, client_id, public_web=public_web
+        )
+
+    def _export_arch(game_ids: Any = None) -> dict[str, Any]:
+        return stateless_export_archive_pgn(
+            sessions.store, client_id, game_ids=game_ids
+        )
+
+    def _fetch_ext(
+        platform: str,
+        username: str,
+        limit: int = 20,
+        time_class: str | None = None,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        return stateless_fetch_external_player(
+            sessions.store,
+            client_id,
+            platform=platform,
+            username=username,
+            limit=limit,
+            time_class=time_class,
+            offset=offset,
+        )
+
+    def _monitor(player_key: str) -> dict[str, Any]:
+        return stateless_get_player_monitor(sessions.store, client_id, player_key)
+
+    def _del_player(player_key: str) -> dict[str, Any]:
+        return stateless_delete_tracked_player(sessions.store, client_id, player_key)
+
+    def _prep_ext(
+        ext_id: str, preset: str = "standard", options: Any = None
+    ) -> dict[str, Any]:
+        return stateless_prepare_external_review(
+            sessions.store,
+            client_id,
+            ext_id=ext_id,
+            preset=preset,
+            options=options,
+        )
+
+    def _confirm_ext(
+        ext_id: str,
+        preset: str = "standard",
+        evals_payload: Any = None,
+        options: Any = None,
+    ) -> dict[str, Any]:
+        return stateless_find_external_confirm_positions(
+            sessions.store,
+            client_id,
+            ext_id=ext_id,
+            preset=preset,
+            evals_payload=evals_payload,
+            options=options,
+        )
+
+    def _complete_ext(
+        ext_id: str,
+        preset: str = "standard",
+        evals_payload: Any = None,
+        options: Any = None,
+    ) -> dict[str, Any]:
+        return stateless_complete_external_review(
+            sessions.store,
+            client_id,
+            ext_id=ext_id,
+            preset=preset,
+            evals_payload=evals_payload,
+            options=options,
+            max_games_per_client=max_games_per_client,
+        )
+
+    def _search_openings(*a: Any, **k: Any) -> dict[str, Any]:
+        return stateless_search_openings(*a, **k)
+
+    def _explore_openings(*a: Any, **k: Any) -> dict[str, Any]:
+        return stateless_explore_openings(*a, **k)
+
+    # method -> (handler, run_in_thread). Inline handlers are cheap dict
+    # builders; the rest may touch SQLite, the opening book, or the network.
+    table: dict[str, tuple[Any, bool]] = {
+        "get_api_info": (_info, False),
+        "get_samples": (stateless_get_samples, False),
+        "get_drills": (stateless_get_drills, False),
+        "search_openings": (_search_openings, True),
+        "get_opening_explorer": (_explore_openings, True),
+        "get_game_state": (_state, False),
+        "export_pgn": (stateless_export_pgn, False),
+        "get_game_review": (_review, False),
+        "list_archived_games": (_list, True),
+        "delete_archived_game": (_delete, True),
+        "clear_game_archive": (_clear, True),
+        "export_archive_pgn": (_export_arch, True),
+        "fetch_external_player": (_fetch_ext, True),
+        "list_tracked_players": (
+            lambda: stateless_list_tracked_players(sessions.store, client_id),
+            True,
+        ),
+        "get_player_monitor": (_monitor, True),
+        "delete_tracked_player": (_del_player, True),
+        "prepare_external_review": (_prep_ext, True),
+        "find_external_confirm_positions": (_confirm_ext, True),
+        "complete_external_review": (_complete_ext, True),
+    }
+    if public_web:
+        table["set_analysis_options"] = (_opts, False)
+    entry = table.get(method_name)
+    if entry is None:
+        return None, False
+    handler, in_thread = entry
     try:
-        if method_name == "get_api_info":
-            def _info() -> dict[str, Any]:
-                return stateless_get_api_info(
-                    public_web=public_web,
-                    store=sessions.store,
-                    worker=sessions._worker,
-                    room_websocket=True,
-                    stateless_get=True,
-                )
-            return _info(*args, **kwargs), True
-
-        if method_name == "get_samples":
-            def _samples() -> dict[str, Any]:
-                return stateless_get_samples()
-            return _samples(*args, **kwargs), True
-
-        if method_name == "get_drills":
-            def _drills() -> dict[str, Any]:
-                return stateless_get_drills()
-            return _drills(*args, **kwargs), True
-
-        if method_name == "search_openings":
-            return (
-                await anyio.to_thread.run_sync(
-                    lambda: stateless_search_openings(*args, **kwargs)
-                )
-            ), True
-
-        if method_name == "get_opening_explorer":
-            return (
-                await anyio.to_thread.run_sync(
-                    lambda: stateless_explore_openings(*args, **kwargs)
-                )
-            ), True
-
-        if method_name == "get_game_state":
-            def _state() -> dict[str, Any]:
-                return stateless_initial_game_state(
-                    public_web=public_web, worker=sessions._worker
-                )
-            return _state(*args, **kwargs), True
-
-        if method_name == "set_analysis_options" and public_web:
-            def _opts(options: Any = None) -> dict[str, Any]:
-                return stateless_set_analysis_options(options, public_web=True)
-            return _opts(*args, **kwargs), True
-
-        if method_name == "export_pgn":
-            def _export() -> dict[str, Any]:
-                return stateless_export_pgn()
-            return _export(*args, **kwargs), True
-
-        if method_name == "get_game_review":
-            def _review(full: bool = True) -> dict[str, Any]:
-                return stateless_get_game_review(full=full)
-            return _review(*args, **kwargs), True
-
-        if method_name == "list_archived_games":
-            def _list(
-                limit: int = 50,
-                offset: int = 0,
-                mode: str | None = None,
-                query: str | None = None,
-                include_stats: bool = True,
-            ) -> dict[str, Any]:
-                return stateless_list_archived_games(
-                    sessions.store,
-                    client_id,
-                    limit=limit,
-                    offset=offset,
-                    mode=mode,
-                    query=query,
-                    include_stats=include_stats,
-                    public_web=public_web,
-                )
-            return await anyio.to_thread.run_sync(lambda: _list(*args, **kwargs)), True
-
-        if method_name == "delete_archived_game":
-            def _delete(game_id: str) -> dict[str, Any]:
-                return stateless_delete_archived_game(
-                    sessions.store, client_id, game_id, public_web=public_web
-                )
-            return await anyio.to_thread.run_sync(lambda: _delete(*args, **kwargs)), True
-
-        if method_name == "clear_game_archive":
-            def _clear() -> dict[str, Any]:
-                return stateless_clear_game_archive(
-                    sessions.store, client_id, public_web=public_web
-                )
-            return await anyio.to_thread.run_sync(lambda: _clear(*args, **kwargs)), True
-
-        if method_name == "export_archive_pgn":
-            def _export_arch(game_ids: Any = None) -> dict[str, Any]:
-                return stateless_export_archive_pgn(
-                    sessions.store, client_id, game_ids=game_ids
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _export_arch(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "fetch_external_player":
-            def _fetch_ext(
-                platform: str,
-                username: str,
-                limit: int = 20,
-                time_class: str | None = None,
-                offset: int = 0,
-            ) -> dict[str, Any]:
-                return stateless_fetch_external_player(
-                    sessions.store,
-                    client_id,
-                    platform=platform,
-                    username=username,
-                    limit=limit,
-                    time_class=time_class,
-                    offset=offset,
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _fetch_ext(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "list_tracked_players":
-            def _list_players() -> dict[str, Any]:
-                return stateless_list_tracked_players(sessions.store, client_id)
-            return (
-                await anyio.to_thread.run_sync(lambda: _list_players(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "get_player_monitor":
-            def _monitor(player_key: str) -> dict[str, Any]:
-                return stateless_get_player_monitor(
-                    sessions.store, client_id, player_key
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _monitor(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "delete_tracked_player":
-            def _del_player(player_key: str) -> dict[str, Any]:
-                return stateless_delete_tracked_player(
-                    sessions.store, client_id, player_key
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _del_player(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "prepare_external_review":
-            def _prep_ext(
-                ext_id: str,
-                preset: str = "standard",
-                options: Any = None,
-            ) -> dict[str, Any]:
-                return stateless_prepare_external_review(
-                    sessions.store,
-                    client_id,
-                    ext_id=ext_id,
-                    preset=preset,
-                    options=options,
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _prep_ext(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "find_external_confirm_positions":
-            def _confirm_ext(
-                ext_id: str,
-                preset: str = "standard",
-                evals_payload: Any = None,
-                options: Any = None,
-            ) -> dict[str, Any]:
-                return stateless_find_external_confirm_positions(
-                    sessions.store,
-                    client_id,
-                    ext_id=ext_id,
-                    preset=preset,
-                    evals_payload=evals_payload,
-                    options=options,
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _confirm_ext(*args, **kwargs)),
-                True,
-            )
-
-        if method_name == "complete_external_review":
-            def _complete_ext(
-                ext_id: str,
-                preset: str = "standard",
-                evals_payload: Any = None,
-                options: Any = None,
-            ) -> dict[str, Any]:
-                return stateless_complete_external_review(
-                    sessions.store,
-                    client_id,
-                    ext_id=ext_id,
-                    preset=preset,
-                    evals_payload=evals_payload,
-                    options=options,
-                    max_games_per_client=max_games_per_client,
-                )
-            return (
-                await anyio.to_thread.run_sync(lambda: _complete_ext(*args, **kwargs)),
-                True,
-            )
+        if in_thread:
+            return await anyio.to_thread.run_sync(lambda: handler(*args, **kwargs)), True
+        return handler(*args, **kwargs), True
     except TypeError as exc:
         return (
             {
@@ -1407,9 +1309,6 @@ async def _dispatch_stateless(
             },
             True,
         )
-
-    return None, False
-
 
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(name, "").strip()
@@ -1461,5 +1360,9 @@ def create_public_app() -> Starlette:
         idle_ttl=idle_ttl,
         max_rooms=max_rooms,
         max_games_per_client=max_games,
+        max_total_games=_env_int("ARYCHESS_MAX_TOTAL_GAMES", 10_000),
+        max_total_tracked_players=_env_int(
+            "ARYCHESS_MAX_TOTAL_TRACKED_PLAYERS", 2_000
+        ),
         rate_limit=rate_limit,
     )

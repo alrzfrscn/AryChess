@@ -255,17 +255,75 @@ def test_client_review_caps_pv_length_at_32() -> None:
         preset="fast",
         use_book=False,
     )
-    long_pv = ["e2e4"] * 50
+    shuttle = ["g1f3", "g8f6", "f3g1", "f6g8"]
+    long_pv = (shuttle * 13)[:50]
     parsed = search_results_from_payload(
         request,
         {
             "0": {
-                "lines": [{"rank": 1, "uci": "e2e4", "score_cp": 20, "pv_uci": long_pv}],
+                "lines": [{"rank": 1, "uci": "g1f3", "score_cp": 20, "pv_uci": long_pv}],
                 "depth": 10,
             }
         },
     )
     assert len(parsed[0].lines[0]["pv_uci"]) == 32
+
+
+def _request_at_start() -> ReviewRequest:
+    return ReviewRequest(
+        game_id="forgery-check",
+        start_fen=chess.STARTING_FEN,
+        moves=("e2e4",),
+        preset="fast",
+        use_book=False,
+    )
+
+
+def test_client_review_rejects_illegal_best_move() -> None:
+    from arychess.analysis.review import search_results_from_payload
+
+    with pytest.raises(ValueError, match="not legal"):
+        search_results_from_payload(
+            _request_at_start(),
+            {"0": {"lines": [{"rank": 1, "uci": "e2e5", "score_cp": 0}], "depth": 10}},
+        )
+
+
+def test_client_review_rejects_illegal_pv_continuation() -> None:
+    from arychess.analysis.review import search_results_from_payload
+
+    with pytest.raises(ValueError, match="not legal"):
+        search_results_from_payload(
+            _request_at_start(),
+            {
+                "0": {
+                    "lines": [
+                        {"rank": 1, "uci": "g1f3", "score_cp": 20, "pv_uci": ["g1f3", "g1f3"]}
+                    ],
+                    "depth": 10,
+                }
+            },
+        )
+
+
+def test_client_review_win_prob_derived_from_score_not_client() -> None:
+    from arychess.analysis.review import search_results_from_payload
+    from arychess.analysis.winprob import review_win_probability
+
+    parsed = search_results_from_payload(
+        _request_at_start(),
+        {
+            "0": {
+                "lines": [
+                    {"rank": 1, "uci": "e2e4", "score_cp": 0, "win_prob_white": 100.0}
+                ],
+                "depth": 10,
+            }
+        },
+    )
+    assert parsed[0].lines[0]["win_prob_white"] == pytest.approx(
+        review_win_probability(0)
+    )
 
 
 def test_client_review_rejects_mismatched_expected_signature() -> None:

@@ -316,7 +316,9 @@ export class ScoutPanel {
         description: t("scout.fetched_desc", {
           user: data.player?.username || rawUser,
           platform: platformLabel(fetchPlatform),
-        }),
+        }) + (data.partial || Number(data.skipped_count || 0) > 0
+          ? ` ${t("scout.fetch_partial_note", { skipped: Number(data.skipped_count || 0) })}`
+          : ""),
         kind: "success",
       });
     } catch (error) {
@@ -361,7 +363,9 @@ export class ScoutPanel {
           description: t("scout.fetched_desc", {
             user: player.username,
             platform: platformLabel(player.platform),
-          }),
+          }) + (data.partial || Number(data.skipped_count || 0) > 0
+            ? ` ${t("scout.fetch_partial_note", { skipped: Number(data.skipped_count || 0) })}`
+            : ""),
           kind: "success",
         });
       } else {

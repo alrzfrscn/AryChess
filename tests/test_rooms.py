@@ -131,9 +131,19 @@ def test_draw_offer_decline_and_agreement() -> None:
     assert agreed["room"]["fair_play"] is False
 
     archived = assert_ok(bob.list_archived_games())
-    record = next(row for row in archived["games"] if row["game_id"] == agreed["game_id"])
+    record = next(
+        row for row in archived["games"] if row["game_id"] == agreed["game_id"] + "-b"
+    )
     assert record["termination_state"] == "draw"
     assert record["termination_reason"] == "agreement"
+
+    # Both seats own a copy: White under the session id, Black under the derived id.
+    alice_archived = assert_ok(alice.list_archived_games())
+    alice_record = next(
+        row for row in alice_archived["games"] if row["game_id"] == agreed["game_id"]
+    )
+    assert alice_record["termination_state"] == "draw"
+    assert alice_record["termination_reason"] == "agreement"
 
 
 def test_rematch_swaps_colors_and_resets_the_clocks() -> None:
@@ -414,6 +424,9 @@ def test_room_manager_enforces_max_rooms_after_pruning() -> None:
     r1 = rooms.create_room("c1")
     r2 = rooms.create_room("c2")
     assert r1.room_id != r2.room_id
+    # Active rooms are never evicted to make space; seat a second player in both.
+    rooms.join_room(r1.room_id, "x1")
+    rooms.join_room(r2.room_id, "x2")
 
     from arychess.engine.errors import InvalidInputError
 
@@ -425,3 +438,47 @@ def test_room_manager_enforces_max_rooms_after_pruning() -> None:
     now[0] += 11.0
     r3 = rooms.create_room("c3")
     assert rooms.get_room(r3.room_id) is r3
+
+
+def test_room_capacity_evicts_oldest_waiting_room() -> None:
+    now = [100.0]
+    rooms = RoomManager(clock=lambda: now[0], idle_ttl=600.0, max_rooms=2)
+    r1 = rooms.create_room("c1")
+    now[0] += 1.0
+    r2 = rooms.create_room("c2")
+    now[0] += 1.0
+
+    r3 = rooms.create_room("c3")
+
+    assert rooms.get_room(r1.room_id) is None
+    assert rooms.get_room(r2.room_id) is r2
+    assert rooms.get_room(r3.room_id) is r3
+
+
+def test_room_per_client_waiting_cap_evicts_oldest() -> None:
+    now = [100.0]
+    rooms = RoomManager(clock=lambda: now[0], idle_ttl=600.0)
+    created = []
+    for _ in range(6):
+        created.append(rooms.create_room("same-client"))
+        now[0] += 1.0
+
+    assert rooms.get_room(created[0].room_id) is None
+    assert rooms.get_room(created[1].room_id) is not None
+    assert rooms.get_room(created[-1].room_id) is not None
+
+
+def test_resigned_room_game_is_archived_for_both_seats_not_spectator() -> None:
+    rooms = RoomManager()
+    alice, bob, carol, created, *_ = open_room(rooms)
+    assert_ok(alice.make_move("e2e4"))
+    assert_ok(bob.make_move("e7e5"))
+    ended = assert_ok(alice.resign_game())
+    game_id = ended["game_id"]
+
+    alice_rows = assert_ok(alice.list_archived_games())["games"]
+    bob_rows = assert_ok(bob.list_archived_games())["games"]
+    assert any(row["game_id"] == game_id for row in alice_rows)
+    assert any(row["game_id"] == game_id + "-b" for row in bob_rows)
+    assert assert_ok(carol.list_archived_games())["games"] == []
+    assert assert_ok(carol.save_current_game())["saved"] is False

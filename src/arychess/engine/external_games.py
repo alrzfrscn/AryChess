@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -45,6 +46,8 @@ _LICHESS_URL_RE = re.compile(
 )
 _MAX_HTTP_BYTES = 10 * 1024 * 1024
 _HTTP_TIMEOUT_SECONDS = 15.0
+_MAX_ARCHIVES_SCAN = 12
+_FETCH_DEADLINE_SECONDS = 20.0
 _USER_AGENT = "AryChess/1.0 (+https://arychess.ir)"
 
 HttpGetter = Callable[[str, dict[str, str]], tuple[int, str]]
@@ -227,6 +230,27 @@ def _format_time_control(raw: Any) -> str | None:
     return text
 
 
+def _usable_external_pgn(pgn_text: str) -> str | None:
+    """Return a PGN that fits ``MAX_PGN_BYTES``, stripping comments if needed.
+
+    Stored external games must stay parseable by the strict importer, so a
+    bulky commented PGN is stored comment-free instead of being dropped.
+    Returns ``None`` when even the stripped text is too large.
+    """
+
+    raw = (pgn_text or "").strip()
+    if not raw:
+        return None
+    if len(raw.encode("utf-8", errors="ignore")) <= MAX_PGN_BYTES:
+        return raw
+    stripped = re.sub(r"\{[^}]*\}", "", raw)
+    stripped = re.sub(r"[ \t]+", " ", stripped)
+    stripped = re.sub(r"\n{3,}", "\n\n", stripped).strip()
+    if len(stripped.encode("utf-8", errors="ignore")) <= MAX_PGN_BYTES:
+        return stripped
+    return None
+
+
 def _pgn_stats_and_opening(pgn_text: str) -> tuple[int, str | None, str | None, dict[str, str]]:
     if not pgn_text or len(pgn_text.encode("utf-8", errors="ignore")) > MAX_PGN_BYTES:
         return 0, None, None, {}
@@ -350,12 +374,24 @@ def _fetch_chesscom(
     games: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     skipped = 0
+    skipped_count = 0
+    partial = False
+    started_at = time.monotonic()
+    archives_scanned = 0
     # Fetch monthly archives from newest to oldest until limit is met.
     # First fetches only scan the newest 6 months; an offset (Fetch more)
-    # may have to walk further back to find older games.
-    for archive_url in reversed(archive_urls if offset else archive_urls[-6:]):
+    # may have to walk further back to find older games, but never without
+    # bound: at most _MAX_ARCHIVES_SCAN archives and one overall deadline.
+    candidates = list(reversed(archive_urls if offset else archive_urls[-6:]))
+    for position, archive_url in enumerate(candidates):
         if len(games) >= limit:
             break
+        if archives_scanned >= _MAX_ARCHIVES_SCAN or (
+            time.monotonic() - started_at > _FETCH_DEADLINE_SECONDS
+        ):
+            partial = len(games) < limit and position < len(candidates)
+            break
+        archives_scanned += 1
         month_raw = _get_json(archive_url, http_get)
         items = month_raw.get("games") if isinstance(month_raw, dict) else []
         if not isinstance(items, list):
@@ -373,6 +409,11 @@ def _fetch_chesscom(
             item_tc = str(item.get("time_class") or "").lower() or None
             if time_class and item_tc != time_class:
                 continue
+            usable_pgn = _usable_external_pgn(pgn)
+            if usable_pgn is None:
+                skipped_count += 1
+                continue
+            pgn = usable_pgn
 
             white = item.get("white") if isinstance(item.get("white"), dict) else {}
             black = item.get("black") if isinstance(item.get("black"), dict) else {}
@@ -386,6 +427,7 @@ def _fetch_chesscom(
 
             plies, eco, opening_name, headers = _pgn_stats_and_opening(pgn)
             if plies <= 0:
+                skipped_count += 1
                 continue
 
             pgn_result = str(headers.get("Result") or "*")
@@ -451,7 +493,12 @@ def _fetch_chesscom(
         ),
         "ratings": ratings,
     }
-    return {"profile": profile, "games": games}
+    return {
+        "profile": profile,
+        "games": games,
+        "partial": partial,
+        "skipped_count": skipped_count,
+    }
 
 
 def _lichess_result(item: dict[str, Any]) -> str:
@@ -535,6 +582,7 @@ def _fetch_lichess(
     canonical_user = str(profile_raw.get("username") or username)
     slug = canonical_user.lower()
     games: list[dict[str, Any]] = []
+    skipped_count = 0
     for line in ndjson_text.splitlines():
         if len(games) >= limit + offset:
             break
@@ -552,6 +600,11 @@ def _fetch_lichess(
         pgn = str(item.get("pgn") or "").strip()
         if not pgn:
             continue
+        usable_pgn = _usable_external_pgn(pgn)
+        if usable_pgn is None:
+            skipped_count += 1
+            continue
+        pgn = usable_pgn
 
         players = item.get("players") if isinstance(item.get("players"), dict) else {}
         w_info = players.get("white") if isinstance(players.get("white"), dict) else {}
@@ -568,6 +621,7 @@ def _fetch_lichess(
 
         plies, pgn_eco, pgn_opening, headers = _pgn_stats_and_opening(pgn)
         if plies <= 0:
+            skipped_count += 1
             continue
 
         opening_obj = item.get("opening") if isinstance(item.get("opening"), dict) else {}
@@ -630,7 +684,12 @@ def _fetch_lichess(
         ),
         "ratings": ratings,
     }
-    return {"profile": profile, "games": games}
+    return {
+        "profile": profile,
+        "games": games,
+        "partial": False,
+        "skipped_count": skipped_count,
+    }
 
 
 def fetch_external_player(

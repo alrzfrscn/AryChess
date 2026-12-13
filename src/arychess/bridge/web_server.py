@@ -29,6 +29,13 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from arychess.bridge.api import AryChessApi, is_public_web_env
+from arychess.bridge.http_security import (
+    PUBLIC_ALLOWED_METHODS,
+    origin_matches_host,
+    reject_json_constant as _reject_json_constant,
+    session_error,
+    valid_public_client as _valid_public_client,
+)
 from arychess.bridge.sessions import (
     SessionManager,
     is_valid_client_id,
@@ -44,13 +51,6 @@ _REQUEST_TIMEOUT = 15.0
 _EVENT_INTERVAL = 0.25
 _EVENT_HEARTBEAT = 15.0
 
-
-def _reject_json_constant(token: str) -> Any:
-    raise ValueError(f"Invalid JSON constant: {token}")
-
-
-def _valid_public_client(raw: str) -> bool:
-    return is_valid_client_id(raw) and raw.lower() != "local"
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/css", ".css")
@@ -291,19 +291,7 @@ class WebAppServer:
                 origin = (self.headers.get("Origin") or "").strip()
                 host = self.headers.get("Host", "").strip().lower()
                 if origin:
-                    try:
-                        from arychess.bridge.asgi_app import _origin_matches_host
-                    except Exception:  # desktop installs may lack [web] extras
-                        _origin_matches_host = None
-                    if _origin_matches_host is not None:
-                        origin_ok = _origin_matches_host(origin, host)
-                    else:
-                        origin_ok = (
-                            origin.lower() != "null"
-                            and bool(host)
-                            and urlparse(origin).netloc.lower() == host
-                        )
-                    if not origin_ok:
+                    if not origin_matches_host(origin, host):
                         self._deny(
                             HTTPStatus.FORBIDDEN,
                             "forbidden_origin",
@@ -334,6 +322,13 @@ class WebAppServer:
                             "data": None,
                             "error": {"code": "unknown_method", "message": f"Unknown API method: {method_name}"},
                         },
+                    )
+                    return
+                if server.public_web and method_name not in PUBLIC_ALLOWED_METHODS:
+                    self._deny(
+                        HTTPStatus.FORBIDDEN,
+                        "forbidden_method",
+                        f"API method '{method_name}' is disabled in public web mode.",
                     )
                     return
 
@@ -403,18 +398,9 @@ class WebAppServer:
 
                 try:
                     target = server._api_for(session_header, client_header)
-                except ValueError:
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST,
-                        {
-                            "ok": False,
-                            "data": None,
-                            "error": {
-                                "code": "invalid_session",
-                                "message": "Use a 1-64 character session token.",
-                            },
-                        },
-                    )
+                except ValueError as exc:
+                    status, code, message = session_error(exc)
+                    self._deny(HTTPStatus(status), code, message)
                     return
 
                 try:
@@ -469,18 +455,9 @@ class WebAppServer:
                         create=not server.public_web
                         or bool((client_token or "").strip()),
                     )
-                except ValueError:
-                    self._send_json(
-                        HTTPStatus.BAD_REQUEST,
-                        {
-                            "ok": False,
-                            "data": None,
-                            "error": {
-                                "code": "invalid_session",
-                                "message": "Use a 1-64 character session token.",
-                            },
-                        },
-                    )
+                except ValueError as exc:
+                    status, code, message = session_error(exc)
+                    self._deny(HTTPStatus(status), code, message)
                     return
 
                 # Clear the standard request socket timeout before streaming SSE.
