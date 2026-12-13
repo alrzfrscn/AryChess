@@ -42,16 +42,23 @@ from arychess.bridge.api import (
     is_public_web_env,
     stateless_archive_count,
     stateless_clear_game_archive,
+    stateless_complete_external_review,
     stateless_delete_archived_game,
+    stateless_delete_tracked_player,
     stateless_explore_openings,
     stateless_export_archive_pgn,
     stateless_export_pgn,
+    stateless_fetch_external_player,
+    stateless_find_external_confirm_positions,
     stateless_get_api_info,
     stateless_get_drills,
     stateless_get_game_review,
+    stateless_get_player_monitor,
     stateless_get_samples,
     stateless_initial_game_state,
     stateless_list_archived_games,
+    stateless_list_tracked_players,
+    stateless_prepare_external_review,
     stateless_search_openings,
     stateless_set_analysis_options,
 )
@@ -91,11 +98,18 @@ _EXPENSIVE_RATE_LIMIT_METHODS = frozenset(
         "load_pgn",
         "complete_client_review",
         "save_current_game",
+        "fetch_external_player",
+        "complete_external_review",
     }
 )
 
 _LARGE_BODY_METHODS = frozenset(
-    {"complete_client_review", "find_review_confirm_positions"}
+    {
+        "complete_client_review",
+        "find_review_confirm_positions",
+        "complete_external_review",
+        "find_external_confirm_positions",
+    }
 )
 _ROOM_BROADCAST_METHODS = frozenset(
     {
@@ -140,6 +154,14 @@ _PUBLIC_ALLOWED_METHODS = frozenset(
         "rematch_room",
         "resign_game",
         "offer_or_accept_draw",
+        "fetch_external_player",
+        "list_tracked_players",
+        "get_player_monitor",
+        "delete_tracked_player",
+        "load_external_game",
+        "prepare_external_review",
+        "find_external_confirm_positions",
+        "complete_external_review",
     }
 )
 _ALL_API_METHODS = frozenset(
@@ -882,6 +904,7 @@ def create_asgi_app(
                 sessions=sessions,
                 client_id=effective_client,
                 public_web=resolved_public,
+                max_games_per_client=max_games_per_client,
             )
             if handled:
                 return _json_response(stateless_result)
@@ -1161,6 +1184,7 @@ async def _dispatch_stateless(
     sessions: SessionManager,
     client_id: str,
     public_web: bool,
+    max_games_per_client: int | None = None,
 ) -> tuple[dict[str, Any] | None, bool]:
     """Execute read-only / boot / archive methods without creating a session."""
 
@@ -1263,6 +1287,113 @@ async def _dispatch_stateless(
                 )
             return (
                 await anyio.to_thread.run_sync(lambda: _export_arch(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "fetch_external_player":
+            def _fetch_ext(
+                platform: str,
+                username: str,
+                limit: int = 20,
+                time_class: str | None = None,
+            ) -> dict[str, Any]:
+                return stateless_fetch_external_player(
+                    sessions.store,
+                    client_id,
+                    platform=platform,
+                    username=username,
+                    limit=limit,
+                    time_class=time_class,
+                )
+            return (
+                await anyio.to_thread.run_sync(lambda: _fetch_ext(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "list_tracked_players":
+            def _list_players() -> dict[str, Any]:
+                return stateless_list_tracked_players(sessions.store, client_id)
+            return (
+                await anyio.to_thread.run_sync(lambda: _list_players(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "get_player_monitor":
+            def _monitor(player_key: str) -> dict[str, Any]:
+                return stateless_get_player_monitor(
+                    sessions.store, client_id, player_key
+                )
+            return (
+                await anyio.to_thread.run_sync(lambda: _monitor(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "delete_tracked_player":
+            def _del_player(player_key: str) -> dict[str, Any]:
+                return stateless_delete_tracked_player(
+                    sessions.store, client_id, player_key
+                )
+            return (
+                await anyio.to_thread.run_sync(lambda: _del_player(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "prepare_external_review":
+            def _prep_ext(
+                ext_id: str,
+                preset: str = "standard",
+                options: Any = None,
+            ) -> dict[str, Any]:
+                return stateless_prepare_external_review(
+                    sessions.store,
+                    client_id,
+                    ext_id=ext_id,
+                    preset=preset,
+                    options=options,
+                )
+            return (
+                await anyio.to_thread.run_sync(lambda: _prep_ext(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "find_external_confirm_positions":
+            def _confirm_ext(
+                ext_id: str,
+                preset: str = "standard",
+                evals_payload: Any = None,
+                options: Any = None,
+            ) -> dict[str, Any]:
+                return stateless_find_external_confirm_positions(
+                    sessions.store,
+                    client_id,
+                    ext_id=ext_id,
+                    preset=preset,
+                    evals_payload=evals_payload,
+                    options=options,
+                )
+            return (
+                await anyio.to_thread.run_sync(lambda: _confirm_ext(*args, **kwargs)),
+                True,
+            )
+
+        if method_name == "complete_external_review":
+            def _complete_ext(
+                ext_id: str,
+                preset: str = "standard",
+                evals_payload: Any = None,
+                options: Any = None,
+            ) -> dict[str, Any]:
+                return stateless_complete_external_review(
+                    sessions.store,
+                    client_id,
+                    ext_id=ext_id,
+                    preset=preset,
+                    evals_payload=evals_payload,
+                    options=options,
+                    max_games_per_client=max_games_per_client,
+                )
+            return (
+                await anyio.to_thread.run_sync(lambda: _complete_ext(*args, **kwargs)),
                 True,
             )
     except TypeError as exc:

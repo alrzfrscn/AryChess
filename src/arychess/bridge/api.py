@@ -15,6 +15,7 @@ before it reaches the UI.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -27,6 +28,10 @@ from typing import Any, Callable
 
 from arychess import __version__
 from arychess.analysis.metrics import CLASSIFICATION_KEYS, player_metrics
+from arychess.analysis.monitor import (
+    build_player_monitor,
+    extract_review_metrics_for_player,
+)
 from arychess.analysis.openings import get_default_book
 from arychess.analysis.review import (
     CONFIRM_DEPTH_CAP,
@@ -63,6 +68,7 @@ from arychess.engine.errors import (
     InvalidInputError,
     InvalidModeError,
 )
+from arychess.engine.external_games import fetch_external_player as fetch_external_games
 from arychess.engine.fen import validate_fen
 from arychess.engine.pgn_io import MAX_PGN_PLIES
 from arychess.engine.game import (
@@ -91,16 +97,23 @@ __all__ = [
     "is_public_web_env",
     "stateless_archive_count",
     "stateless_clear_game_archive",
+    "stateless_complete_external_review",
     "stateless_delete_archived_game",
+    "stateless_delete_tracked_player",
     "stateless_explore_openings",
     "stateless_export_archive_pgn",
     "stateless_export_pgn",
+    "stateless_fetch_external_player",
+    "stateless_find_external_confirm_positions",
     "stateless_get_api_info",
     "stateless_get_drills",
     "stateless_get_game_review",
+    "stateless_get_player_monitor",
     "stateless_get_samples",
     "stateless_initial_game_state",
     "stateless_list_archived_games",
+    "stateless_list_tracked_players",
+    "stateless_prepare_external_review",
     "stateless_search_openings",
     "stateless_set_analysis_options",
 ]
@@ -295,6 +308,22 @@ class _DisabledEngineWorker:
         }
 
 
+class _ScoutWorkerListener:
+    """Adapter routing StockfishManager review callbacks to AryChessApi scout state."""
+
+    def __init__(self, api: "AryChessApi") -> None:
+        self._api = api
+
+    def _on_review_progress(self, payload: Mapping[str, Any]) -> None:
+        self._api._on_scout_review_progress(payload)
+
+    def _on_review_complete(self, payload: Mapping[str, Any]) -> None:
+        self._api._on_scout_review_complete(payload)
+
+    def _on_error(self, message: str) -> None:
+        self._api._on_scout_review_error(message)
+
+
 class AryChessApi:
     """The object exposed to JavaScript as ``window.pywebview.api``."""
 
@@ -346,6 +375,14 @@ class AryChessApi:
         self._saved_reviews: set[str] = set()
         self._saved_terminals: set[tuple[str, int, str]] = set()
         self._cleared_game_id: str | None = None
+        self._scout_lock = threading.RLock()
+        self._scout_owner = f"scout:{self._engine.owner_id}"
+        self._scout_job: dict[str, Any] | None = None
+        if getattr(self._engine.worker, "set_listener", None) is not None:
+            self._engine.worker.set_listener(
+                self._scout_owner,
+                _ScoutWorkerListener(self),
+            )
 
     @property
     def public_web(self) -> bool:
@@ -605,6 +642,14 @@ class AryChessApi:
             max_games_per_client=self._max_games_per_client,
         )
         self._saved_reviews.add(str(signature))
+        try:
+            self._store.sync_external_games_for_archive(
+                client_id=self._client_id,
+                archived_game_id=str(record["game_id"]),
+                report=report,
+            )
+        except Exception:
+            logger.debug("Failed to sync external game review metrics", exc_info=True)
 
     # -- game lifecycle --------------------------------------------------
     def new_game(self, mode: str = "pass_play", options: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -1478,9 +1523,359 @@ class AryChessApi:
             )
         )
 
+    # -- external player scout & monitoring -----------------------------
+    def fetch_external_player(
+        self,
+        platform: str,
+        username: str,
+        limit: int = 20,
+        time_class: str | None = None,
+    ) -> dict[str, Any]:
+        """Fetch Chess.com or Lichess games for a player and store them locally."""
+
+        return self._execute(
+            lambda: _fetch_external_player_data(
+                self._store,
+                self._client_id,
+                platform=platform,
+                username=username,
+                limit=limit,
+                time_class=time_class,
+            )
+        )
+
+    def list_tracked_players(self) -> dict[str, Any]:
+        """List all tracked Chess.com / Lichess players for this client."""
+
+        return self._execute(
+            lambda: _list_tracked_players_data(self._store, self._client_id)
+        )
+
+    def get_player_monitor(self, player_key: str) -> dict[str, Any]:
+        """Return a tracked player's games and computed monitoring dashboard."""
+
+        return self._execute(
+            lambda: _get_player_monitor_data(
+                self._store, self._client_id, player_key
+            )
+        )
+
+    def delete_tracked_player(self, player_key: str) -> dict[str, Any]:
+        """Remove a tracked player and their cached external games."""
+
+        return self._execute(
+            lambda: _delete_tracked_player_data(
+                self._store, self._client_id, player_key
+            )
+        )
+
+    def load_external_game(self, ext_id: str) -> dict[str, Any]:
+        """Load an external Chess.com/Lichess game onto the board and restore any review."""
+
+        def operation() -> dict[str, Any]:
+            if not isinstance(ext_id, str) or not ext_id.strip():
+                raise InvalidInputError("Choose an external game to load.")
+            clean_id = ext_id.strip()
+            row = self._store.get_external_game(clean_id, client_id=self._client_id)
+            if row is None:
+                raise InvalidInputError(
+                    "That external game was not found.",
+                    details={"ext_id": clean_id},
+                )
+            archived_id = str(row.get("archived_game_id") or "").strip()
+            arch_row = (
+                self._store.get_game(archived_id)
+                if archived_id
+                else None
+            )
+            if arch_row is not None and str(arch_row.get("client_id") or "") != self._client_id:
+                arch_row = None
+            saved_review = (
+                self._store.get_review(archived_id)
+                if arch_row is not None
+                else None
+            )
+            if arch_row is not None:
+                session = GameSession.from_archive(arch_row, saved_review)
+            else:
+                pgn_text = str(row.get("pgn") or "").strip()
+                if not pgn_text:
+                    raise InvalidInputError("This external game has no PGN data.")
+                session = GameSession.from_pgn(pgn_text)
+            self._archive_before_replacing()
+            self._leave_room()
+            self._bind_session(session)
+            self._archive_current(force=True)
+            self._store.update_external_game_archive_link(
+                clean_id,
+                client_id=self._client_id,
+                archived_game_id=session.game_id,
+            )
+            restored = False
+            if saved_review and isinstance(saved_review.get("report"), Mapping):
+                self._engine.restore_review(
+                    saved_review["report"],
+                    signature=saved_review.get("signature"),
+                    preset=saved_review.get("preset"),
+                )
+                restored = True
+            state = self._compose_state()
+            state["restored_review"] = restored
+            state["external_game"] = _strip_client_id(row)
+            state["preferred_orientation"] = row.get("player_color") or "white"
+            return state
+
+        return self._execute(operation)
+
+    def prepare_external_review(
+        self,
+        ext_id: str,
+        preset: str = "standard",
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Plan browser WASM searches for an external game without replacing the board."""
+
+        return self._execute(
+            lambda: _prepare_external_review_data(
+                self._store,
+                self._client_id,
+                ext_id=ext_id,
+                preset=preset,
+                options=options,
+                owner=self._scout_owner,
+            )
+        )
+
+    def find_external_confirm_positions(
+        self,
+        ext_id: str,
+        preset: str = "standard",
+        evals_payload: Mapping[str, Any] | None = None,
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Compute Pass-2 confirmation positions for an external game."""
+
+        return self._execute(
+            lambda: _find_external_confirm_positions_data(
+                self._store,
+                self._client_id,
+                ext_id=ext_id,
+                preset=preset,
+                evals_payload=evals_payload,
+                options=options,
+                owner=self._scout_owner,
+            )
+        )
+
+    def complete_external_review(
+        self,
+        ext_id: str,
+        preset: str = "standard",
+        evals_payload: Mapping[str, Any] | None = None,
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Grade a browser-searched external game and update player monitoring stats."""
+
+        return self._execute(
+            lambda: _complete_external_review_data(
+                self._store,
+                self._client_id,
+                ext_id=ext_id,
+                preset=preset,
+                evals_payload=evals_payload,
+                options=options,
+                owner=self._scout_owner,
+                max_games_per_client=self._max_games_per_client,
+            )
+        )
+
+    def start_external_review(
+        self,
+        ext_id: str,
+        preset: str = "standard",
+        options: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Queue a native server Stockfish review for an external game."""
+
+        def operation() -> dict[str, Any]:
+            if self._public_web:
+                raise InvalidInputError(
+                    "Server-side game review is disabled in public web mode. Use browser WASM review."
+                )
+            if not self._engine.worker.available:
+                raise InvalidInputError(
+                    "Native Stockfish is not ready. Configure it or use browser WASM."
+                )
+            request, row = _external_review_request(
+                self._store,
+                self._client_id,
+                ext_id=ext_id,
+                preset=preset,
+                options=options,
+                owner=self._scout_owner,
+            )
+            plan = review_plan(request, opening_book=get_default_book())
+            total = max(1, len(plan["needed_positions"]))
+            job = {
+                "ext_id": str(row["id"]),
+                "player_key": str(row["player_key"]),
+                "player_color": str(row.get("player_color") or "white"),
+                "game_id": request.game_id,
+                "signature": request.signature,
+                "preset": request.preset,
+                "depth": request.base_depth,
+                "status": "queued",
+                "run_id": None,
+                "progress": {"done": 0, "total": total, "phase": "scan", "percent": 0.0},
+                "error": None,
+                "persisted": False,
+                "external_game": None,
+                "monitor": None,
+            }
+            with self._scout_lock:
+                self._scout_job = job
+            submitted = self._engine.worker.submit_review(request)
+            if submitted == "unavailable":
+                with self._scout_lock:
+                    if self._scout_job is not None:
+                        self._scout_job["status"] = "failed"
+                        self._scout_job["error"] = "Stockfish worker is unavailable."
+                raise InvalidInputError("Stockfish worker is unavailable.")
+            return self._scout_job_snapshot()
+
+        return self._execute(operation)
+
+    def get_external_review_status(self) -> dict[str, Any]:
+        """Return progress or completed metrics for the current native external review."""
+
+        def operation() -> dict[str, Any]:
+            if self._public_web:
+                raise InvalidInputError(
+                    "Server-side game review is disabled in public web mode."
+                )
+            return self._scout_job_snapshot()
+
+        return self._execute(operation)
+
+    def cancel_external_review(self) -> dict[str, Any]:
+        """Cancel any active native external review job."""
+
+        def operation() -> dict[str, Any]:
+            self._engine.worker.cancel_review(self._scout_owner)
+            with self._scout_lock:
+                if self._scout_job is not None and self._scout_job.get("status") in {
+                    "queued",
+                    "running",
+                }:
+                    self._scout_job["status"] = "cancelled"
+                    self._scout_job["progress"] = {
+                        **self._scout_job.get("progress", {}),
+                        "phase": "cancelled",
+                    }
+                return self._scout_job_snapshot()
+
+        return self._execute(operation)
+
+    def _scout_job_snapshot(self) -> dict[str, Any]:
+        with self._scout_lock:
+            if self._scout_job is None:
+                return {"status": "idle", "ext_id": None, "progress": None}
+            return {
+                "ext_id": self._scout_job["ext_id"],
+                "player_key": self._scout_job["player_key"],
+                "signature": self._scout_job["signature"],
+                "preset": self._scout_job["preset"],
+                "depth": self._scout_job["depth"],
+                "status": self._scout_job["status"],
+                "progress": dict(self._scout_job.get("progress") or {}),
+                "error": self._scout_job.get("error"),
+                "external_game": self._scout_job.get("external_game"),
+                "monitor": self._scout_job.get("monitor"),
+            }
+
+    def _on_scout_review_progress(self, payload: Mapping[str, Any]) -> None:
+        with self._scout_lock:
+            job = self._scout_job
+            if job is None or payload.get("signature") != job.get("signature"):
+                return
+            if job.get("run_id") is None and payload.get("run_id") is not None:
+                job["run_id"] = int(payload["run_id"])
+            if job.get("run_id") is not None and payload.get("run_id") is not None:
+                if int(payload["run_id"]) != int(job["run_id"]):
+                    return
+            job["status"] = "running"
+            job["progress"] = {
+                "done": int(payload.get("done") or 0),
+                "total": int(payload.get("total") or 0),
+                "phase": str(payload.get("phase") or "scan"),
+                "percent": float(payload.get("percent") or 0.0),
+            }
+
+    def _on_scout_review_complete(self, payload: Mapping[str, Any]) -> None:
+        with self._scout_lock:
+            job = self._scout_job
+            if job is None or payload.get("signature") != job.get("signature"):
+                return
+            if job.get("run_id") is not None and payload.get("run_id") is not None:
+                if int(payload["run_id"]) != int(job["run_id"]):
+                    return
+            status = str(payload.get("status") or "failed")
+            if status != "complete":
+                job["status"] = "cancelled" if status == "cancelled" else "failed"
+                job["error"] = (
+                    None
+                    if status == "cancelled"
+                    else str(payload.get("error") or "The review failed.")
+                )
+                job["progress"] = {
+                    **job.get("progress", {}),
+                    "phase": job["status"],
+                }
+                return
+
+        try:
+            saved = _persist_external_review_report(
+                self._store,
+                self._client_id,
+                ext_id=job["ext_id"],
+                report=dict(payload),
+                max_games_per_client=self._max_games_per_client,
+            )
+            with self._scout_lock:
+                if self._scout_job is job:
+                    job["status"] = "complete"
+                    job["persisted"] = True
+                    job["external_game"] = saved["external_game"]
+                    job["monitor"] = saved["monitor"]
+                    job["progress"] = {
+                        **job.get("progress", {}),
+                        "phase": "complete",
+                        "percent": 100.0,
+                    }
+        except Exception as exc:
+            logger.exception("Failed to save scout review report")
+            with self._scout_lock:
+                if self._scout_job is job:
+                    job["status"] = "failed"
+                    job["error"] = str(exc)
+
+    def _on_scout_review_error(self, message: str) -> None:
+        with self._scout_lock:
+            job = self._scout_job
+            if job is not None and job.get("status") in {"queued", "running"}:
+                job["status"] = "failed"
+                job["error"] = message
+                job["progress"] = {**job.get("progress", {}), "phase": "failed"}
+
     def _shutdown(self) -> None:
         """Stop the engine worker.  Private so it is not exposed over HTTP."""
 
+        try:
+            self._engine.worker.cancel_review(self._scout_owner)
+            if getattr(self._engine.worker, "release_owner", None) is not None:
+                self._engine.worker.release_owner(self._scout_owner)
+        except Exception:
+            logger.debug("Failed to release scout worker", exc_info=True)
         self._engine.shutdown()
         if self._owns_store:
             self._store.close()
@@ -1497,6 +1892,12 @@ class AryChessApi:
                     self._archive_current(force=False)
             except Exception:
                 logger.debug("Failed to archive game on detach", exc_info=True)
+        try:
+            self._engine.worker.cancel_review(self._scout_owner)
+            if getattr(self._engine.worker, "release_owner", None) is not None:
+                self._engine.worker.release_owner(self._scout_owner)
+        except Exception:
+            logger.debug("Failed to detach scout owner", exc_info=True)
         try:
             self._engine.detach()
         except Exception:
@@ -2000,6 +2401,501 @@ def stateless_get_game_review(full: bool = True) -> dict[str, Any]:
             "review": _idle_review_payload(),
             "report": None,
         }
+    )
+
+
+def _fetch_external_player_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    platform: str,
+    username: str,
+    limit: int = 20,
+    time_class: str | None = None,
+) -> dict[str, Any]:
+    fetched = fetch_external_games(
+        platform, username, limit=limit, time_class=time_class
+    )
+    profile = fetched["profile"]
+    games = fetched["games"]
+    player = store.upsert_tracked_player(profile, client_id=client_id)
+    player_key = str(player["player_key"])
+    store.upsert_external_games(player_key, games, client_id=client_id)
+    stored_games = store.list_external_games(player_key, client_id=client_id)
+    monitor = build_player_monitor(player, stored_games)
+    players = [
+        _strip_client_id(item)
+        for item in store.list_tracked_players(client_id=client_id)
+    ]
+    return {
+        "player": _strip_client_id(player),
+        "games": [_strip_client_id(g) for g in stored_games],
+        "fetched_count": len(games),
+        "monitor": monitor,
+        "players": players,
+    }
+
+
+def _list_tracked_players_data(store: GameStore, client_id: str) -> dict[str, Any]:
+    players = [
+        _strip_client_id(item)
+        for item in store.list_tracked_players(client_id=client_id)
+    ]
+    return {"players": players}
+
+
+def _get_player_monitor_data(
+    store: GameStore, client_id: str, player_key: str
+) -> dict[str, Any]:
+    if not isinstance(player_key, str) or not player_key.strip():
+        raise InvalidInputError("Choose a tracked player.")
+    clean_key = player_key.strip()
+    player = store.get_tracked_player(clean_key, client_id=client_id)
+    if player is None:
+        raise InvalidInputError(
+            "Tracked player was not found.", details={"player_key": clean_key}
+        )
+    games = store.list_external_games(clean_key, client_id=client_id)
+    monitor = build_player_monitor(player, games)
+    return {
+        "player": _strip_client_id(player),
+        "games": [_strip_client_id(g) for g in games],
+        "monitor": monitor,
+    }
+
+
+def _delete_tracked_player_data(
+    store: GameStore, client_id: str, player_key: str
+) -> dict[str, Any]:
+    if not isinstance(player_key, str) or not player_key.strip():
+        raise InvalidInputError("Choose a tracked player to remove.")
+    clean_key = player_key.strip()
+    deleted = store.delete_tracked_player(clean_key, client_id=client_id)
+    players = [
+        _strip_client_id(item)
+        for item in store.list_tracked_players(client_id=client_id)
+    ]
+    return {
+        "deleted": deleted,
+        "player_key": clean_key,
+        "players": players,
+    }
+
+
+def _validate_external_review_options(
+    preset: str, options: Mapping[str, Any] | None
+) -> tuple[str, int | None, bool, Mapping[str, Any]]:
+    if not isinstance(preset, str) or preset.strip().lower() not in REVIEW_PRESETS:
+        raise InvalidInputError(
+            "Choose a review preset: fast, standard or deep.",
+            details={"preset": preset, "valid": list(REVIEW_PRESETS)},
+        )
+    if options is not None and not isinstance(options, Mapping):
+        raise InvalidInputError("Review options must be an object.")
+    incoming = options or {}
+    depth = incoming.get("depth")
+    if depth is not None:
+        if isinstance(depth, bool):
+            raise InvalidInputError("Review depth must be a whole number.")
+        try:
+            depth = int(depth)
+        except (TypeError, ValueError) as exc:
+            raise InvalidInputError("Review depth must be a whole number.") from exc
+        if depth < 6 or depth > CONFIRM_DEPTH_CAP:
+            raise InvalidInputError(
+                f"Review depth must be from 6 to {CONFIRM_DEPTH_CAP}.",
+                details={"depth": depth},
+            )
+    use_book = bool(incoming.get("use_book", True))
+    return preset.strip().lower(), depth, use_book, incoming
+
+
+def _external_archive_game_id(row: Mapping[str, Any]) -> str:
+    existing = str(row.get("archived_game_id") or "").strip()
+    if existing:
+        return existing
+    digest = hashlib.sha256(str(row.get("id") or "").encode("utf-8")).hexdigest()[:16]
+    return f"ext-{digest}"
+
+
+def _external_review_request(
+    store: GameStore,
+    client_id: str,
+    *,
+    ext_id: str,
+    preset: str,
+    options: Mapping[str, Any] | None,
+    owner: str,
+) -> tuple[ReviewRequest, dict[str, Any]]:
+    if not isinstance(ext_id, str) or not ext_id.strip():
+        raise InvalidInputError("Choose an external game to analyze.")
+    clean_id = ext_id.strip()
+    row = store.get_external_game(clean_id, client_id=client_id)
+    if row is None:
+        raise InvalidInputError(
+            "That external game was not found.", details={"ext_id": clean_id}
+        )
+    pgn_text = str(row.get("pgn") or "").strip()
+    if not pgn_text:
+        raise InvalidInputError("This external game has no PGN data.")
+    session = GameSession.from_pgn(pgn_text)
+    if session.total_plies <= 0:
+        raise InvalidInputError("This external game has no moves to analyze.")
+    if session.total_plies > MAX_REVIEW_PLIES:
+        raise InvalidInputError(
+            f"Game Review supports up to {MAX_REVIEW_PLIES} plies.",
+            details={"total_plies": session.total_plies, "max_plies": MAX_REVIEW_PLIES},
+        )
+    clean_preset, depth, use_book, _ = _validate_external_review_options(
+        preset, options
+    )
+    state = session.to_state()
+    players = state.get("players") or {}
+    baseline_white = row.get("white_rating")
+    baseline_black = row.get("black_rating")
+    request = ReviewRequest(
+        game_id=_external_archive_game_id(row),
+        start_fen=session.start_fen,
+        moves=tuple(session.move_ucis()),
+        preset=clean_preset,
+        depth=depth,
+        white_name=str((players.get("white") or {}).get("name") or row.get("white_name") or "White"),
+        black_name=str((players.get("black") or {}).get("name") or row.get("black_name") or "Black"),
+        result=str((state.get("status") or {}).get("result") or row.get("result") or "*"),
+        baseline_white=int(baseline_white) if isinstance(baseline_white, int) else None,
+        baseline_black=int(baseline_black) if isinstance(baseline_black, int) else None,
+        use_book=use_book,
+        owner=owner,
+    )
+    return request, row
+
+
+def _prepare_external_review_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    ext_id: str,
+    preset: str = "standard",
+    options: Mapping[str, Any] | None = None,
+    owner: str = "scout",
+) -> dict[str, Any]:
+    request, row = _external_review_request(
+        store,
+        client_id,
+        ext_id=ext_id,
+        preset=preset,
+        options=options,
+        owner=owner,
+    )
+    plan = review_plan(request, opening_book=get_default_book())
+    plan["ext_id"] = str(row["id"])
+    return plan
+
+
+def _find_external_confirm_positions_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    ext_id: str,
+    preset: str = "standard",
+    evals_payload: Mapping[str, Any] | None = None,
+    options: Mapping[str, Any] | None = None,
+    owner: str = "scout",
+) -> dict[str, Any]:
+    request, _ = _external_review_request(
+        store,
+        client_id,
+        ext_id=ext_id,
+        preset=preset,
+        options=options,
+        owner=owner,
+    )
+    AryChessApi._check_expected_signature(request, options)
+    evals = AryChessApi._client_evals(request, evals_payload)
+    book = get_default_book()
+    plan = review_plan(request, opening_book=book)
+    missing = [
+        index
+        for index in plan["needed_positions"]
+        if index not in plan["terminal_positions"] and index not in evals
+    ]
+    if missing:
+        raise InvalidInputError(
+            "Some positions were not searched by the browser engine.",
+            details={"missing_positions": missing},
+        )
+    confirm_depth, wanted = confirm_positions(request, evals, opening_book=book)
+    return {
+        "signature": request.signature,
+        "confirm_depth": confirm_depth,
+        "positions": [
+            {"index": index, "fen": plan["fens"][index]} for index in wanted
+        ],
+        "needed_positions": wanted,
+    }
+
+
+def _persist_external_review_report(
+    store: GameStore,
+    client_id: str,
+    *,
+    ext_id: str,
+    report: Mapping[str, Any],
+    max_games_per_client: int | None = None,
+) -> dict[str, Any]:
+    row = store.get_external_game(ext_id, client_id=client_id)
+    if row is None:
+        raise InvalidInputError("That external game was not found.")
+    pgn_text = str(row.get("pgn") or "").strip()
+    session = GameSession.from_pgn(pgn_text)
+    target_game_id = _external_archive_game_id(row)
+    existing_arch = store.get_game(target_game_id)
+    if existing_arch is not None and str(existing_arch.get("client_id") or "") == client_id:
+        pass
+    else:
+        summary = report.get("summary") or {}
+        totals = report.get("totals") or {}
+        counts = totals.get("counts") or summary.get("counts") or {}
+        opening = report.get("opening") or {}
+        accuracy = summary.get("accuracy") or {}
+        acpl = summary.get("acpl") or {}
+        estimated = summary.get("estimated_elo") or {}
+        archive_row = {
+            **session.to_archive(),
+            "game_id": target_game_id,
+            "client_id": client_id,
+            "opening_eco": opening.get("eco") or row.get("opening_eco"),
+            "opening_name": opening.get("name") or row.get("opening_name"),
+            "white_accuracy": accuracy.get("white"),
+            "black_accuracy": accuracy.get("black"),
+            "white_acpl": acpl.get("white"),
+            "black_acpl": acpl.get("black"),
+            "white_estimated_elo": estimated.get("white"),
+            "black_estimated_elo": estimated.get("black"),
+            "brilliant_count": int(counts.get("brilliant") or 0),
+            "blunder_count": int(counts.get("blunder") or 0),
+            "review_preset": report.get("preset"),
+            "review_signature": report.get("signature"),
+        }
+        store.upsert_game(archive_row, max_games_per_client=max_games_per_client)
+
+    summary = report.get("summary") or {}
+    totals = report.get("totals") or {}
+    counts = totals.get("counts") or summary.get("counts") or {}
+    opening = report.get("opening") or {}
+    accuracy = summary.get("accuracy") or {}
+    acpl = summary.get("acpl") or {}
+    estimated = summary.get("estimated_elo") or {}
+    timing = report.get("timing") or {}
+    existing_arch_row = store.get_game(target_game_id)
+    if existing_arch_row is not None:
+        store.upsert_game(
+            {
+                **existing_arch_row,
+                "opening_eco": opening.get("eco") or existing_arch_row.get("opening_eco"),
+                "opening_name": opening.get("name") or existing_arch_row.get("opening_name"),
+                "white_accuracy": accuracy.get("white"),
+                "black_accuracy": accuracy.get("black"),
+                "white_acpl": acpl.get("white"),
+                "black_acpl": acpl.get("black"),
+                "white_estimated_elo": estimated.get("white"),
+                "black_estimated_elo": estimated.get("black"),
+                "brilliant_count": int(counts.get("brilliant") or 0),
+                "blunder_count": int(counts.get("blunder") or 0),
+                "review_preset": report.get("preset"),
+                "review_signature": report.get("signature"),
+            },
+            max_games_per_client=max_games_per_client,
+        )
+    store.save_review(
+        target_game_id,
+        signature=report.get("signature"),
+        preset=report.get("preset"),
+        schema_version=report.get("schema_version"),
+        report=report,
+        completed_at=timing.get("finished_at"),
+        client_id=client_id,
+    )
+
+    metrics = extract_review_metrics_for_player(
+        report, str(row.get("player_color") or "white")
+    )
+    updated_game = store.save_external_game_review(
+        str(row["id"]),
+        client_id=client_id,
+        metrics=metrics,
+        archived_game_id=target_game_id,
+    )
+    player_key = str(row["player_key"])
+    player = store.get_tracked_player(player_key, client_id=client_id)
+    all_games = store.list_external_games(player_key, client_id=client_id)
+    monitor = (
+        build_player_monitor(player, all_games) if player is not None else None
+    )
+    return {
+        "external_game": _strip_client_id(updated_game),
+        "monitor": monitor,
+    }
+
+
+def _complete_external_review_data(
+    store: GameStore,
+    client_id: str,
+    *,
+    ext_id: str,
+    preset: str = "standard",
+    evals_payload: Mapping[str, Any] | None = None,
+    options: Mapping[str, Any] | None = None,
+    owner: str = "scout",
+    max_games_per_client: int | None = None,
+) -> dict[str, Any]:
+    request, row = _external_review_request(
+        store,
+        client_id,
+        ext_id=ext_id,
+        preset=preset,
+        options=options,
+        owner=owner,
+    )
+    AryChessApi._check_expected_signature(request, options)
+    evals = AryChessApi._client_evals(request, evals_payload)
+    incoming = options or {}
+    book = get_default_book()
+    plan = review_plan(request, opening_book=book)
+    missing = [
+        index
+        for index in plan["needed_positions"]
+        if index not in plan["terminal_positions"] and index not in evals
+    ]
+    if missing:
+        raise InvalidInputError(
+            "Some positions were not searched by the browser engine.",
+            details={"missing_positions": missing},
+        )
+    confirm_evals: dict[int, Any] = {}
+    if request.confirm_depth > request.base_depth:
+        try:
+            confirm_evals = search_results_from_payload(
+                request, incoming.get("confirm_evals")
+            )
+        except ValueError as exc:
+            raise InvalidInputError(str(exc)) from exc
+
+    report, confirmed = _grade_client_review(request, evals, confirm_evals, book)
+    report.setdefault("engine", {})
+    report["engine"]["source"] = "client_wasm"
+    report["engine"]["self_reported"] = True
+    saved = _persist_external_review_report(
+        store,
+        client_id,
+        ext_id=str(row["id"]),
+        report=report,
+        max_games_per_client=max_games_per_client,
+    )
+    return {
+        "external_game": saved["external_game"],
+        "monitor": saved["monitor"],
+        "report": report,
+        "confirmed": confirmed,
+    }
+
+
+def stateless_fetch_external_player(
+    store: GameStore,
+    client_id: str,
+    platform: str,
+    username: str,
+    limit: int = 20,
+    time_class: str | None = None,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _fetch_external_player_data(
+            store,
+            client_id,
+            platform=platform,
+            username=username,
+            limit=limit,
+            time_class=time_class,
+        )
+    )
+
+
+def stateless_list_tracked_players(
+    store: GameStore, client_id: str
+) -> dict[str, Any]:
+    return _run_stateless(lambda: _list_tracked_players_data(store, client_id))
+
+
+def stateless_get_player_monitor(
+    store: GameStore, client_id: str, player_key: str
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _get_player_monitor_data(store, client_id, player_key)
+    )
+
+
+def stateless_delete_tracked_player(
+    store: GameStore, client_id: str, player_key: str
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _delete_tracked_player_data(store, client_id, player_key)
+    )
+
+
+def stateless_prepare_external_review(
+    store: GameStore,
+    client_id: str,
+    ext_id: str,
+    preset: str = "standard",
+    options: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _prepare_external_review_data(
+            store, client_id, ext_id=ext_id, preset=preset, options=options
+        )
+    )
+
+
+def stateless_find_external_confirm_positions(
+    store: GameStore,
+    client_id: str,
+    ext_id: str,
+    preset: str = "standard",
+    evals_payload: Mapping[str, Any] | None = None,
+    options: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _find_external_confirm_positions_data(
+            store,
+            client_id,
+            ext_id=ext_id,
+            preset=preset,
+            evals_payload=evals_payload,
+            options=options,
+        )
+    )
+
+
+def stateless_complete_external_review(
+    store: GameStore,
+    client_id: str,
+    ext_id: str,
+    preset: str = "standard",
+    evals_payload: Mapping[str, Any] | None = None,
+    options: Mapping[str, Any] | None = None,
+    *,
+    max_games_per_client: int | None = None,
+) -> dict[str, Any]:
+    return _run_stateless(
+        lambda: _complete_external_review_data(
+            store,
+            client_id,
+            ext_id=ext_id,
+            preset=preset,
+            evals_payload=evals_payload,
+            options=options,
+            max_games_per_client=max_games_per_client,
+        )
     )
 
 

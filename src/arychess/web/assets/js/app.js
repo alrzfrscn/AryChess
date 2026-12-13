@@ -18,6 +18,7 @@ import { ImportPanel } from "./importPanel.js";
 import { renderMoves } from "./moves.js";
 import { anchorClock, remainingClock, renderClocks, renderPlayers } from "./players.js";
 import { ReviewPanel } from "./reviewPanel.js";
+import { ScoutPanel } from "./scoutPanel.js";
 import { sound } from "./sound.js";
 import { WasmEngineClient, MATE_CP } from "./wasmEngine.js";
 import {
@@ -117,6 +118,7 @@ let board = null;
 let panel = null;
 let reviewPanel = null;
 let historyPanel = null;
+let scoutPanel = null;
 let explorer = null;
 let editorPanel = null;
 let tabs = null;
@@ -256,6 +258,7 @@ function applyLanguage(lang) {
   editorPanel?.refreshLocale?.();
   reviewPanel?.refreshLocale?.();
   historyPanel?.render?.();
+  scoutPanel?.refreshLocale?.();
   explorer?.render?.();
   if (app.game) renderAll();
   requestAnimationFrame(() => tabs?.positionInk?.());
@@ -1995,6 +1998,7 @@ function wireShell() {
       if (name !== "review") reviewPanel?.exitRetry();
       if (name === "import") panel?.refreshExport();
       if (name === "history") historyPanel?.refresh();
+      if (name === "scout") scoutPanel?.refresh({ silent: true });
       renderReviewCta(app.game);
     },
   });
@@ -2049,8 +2053,31 @@ function wireShell() {
     onSceneChange: () => {
       applyReviewScene();
       renderReviewCta(app.game);
+      if (reviewPanel?.report && scoutPanel?.activePlayerKey) {
+        scoutPanel.refreshActiveMonitor();
+      }
     },
     onRetryChange: () => renderAll(),
+  });
+
+  scoutPanel = new ScoutPanel({
+    wasm: clientEngine(),
+    isClientEngine: () => app.engineMode === "client_wasm",
+    onOpen: (state, { review } = {}) => {
+      clearUrlParams("game", "room");
+      applyState(state, { autoOrient: false });
+      if (state.preferred_orientation === "white" || state.preferred_orientation === "black") {
+        app.orientation = state.preferred_orientation;
+        renderAll();
+      }
+      if (review) {
+        tabs.setActive("review");
+        if (!state.restored_review) reviewPanel?.focusOrStart();
+      } else {
+        tabs.setActive("moves");
+      }
+      historyPanel?.refreshCount();
+    },
   });
 
   historyPanel = new HistoryPanel({
@@ -2245,6 +2272,7 @@ function wireShell() {
     showRetrySolution: () => reviewPanel?.showSolution(),
     getRetryState: () => reviewPanel?.retryState() || null,
     getHistoryPanel: () => historyPanel,
+    getScoutPanel: () => scoutPanel,
     getOpeningExplorer: () => explorer,
     getOpeningData: () => explorer?.data || null,
     getEditorPanel: () => editorPanel,
@@ -2309,7 +2337,7 @@ function onKeyboard(event) {
     return;
   }
 
-  if (event.key === "Escape" && (app.activeTab === "import" || app.activeTab === "history")) {
+  if (event.key === "Escape" && (app.activeTab === "import" || app.activeTab === "history" || app.activeTab === "scout")) {
     event.preventDefault();
     tabs.setActive("moves");
     return;
@@ -2423,6 +2451,7 @@ async function bootstrap() {
     const sharedRoom = requestedRoomId();
     if (sharedRoom) await joinRoom(sharedRoom);
     historyPanel?.refreshCount();
+    scoutPanel?.refreshCount();
     bridgeStatus("ready", info);
     if (shouldPollServerEngine()) {
       await pushAnalysisOptions();

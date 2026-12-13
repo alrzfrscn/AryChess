@@ -5970,6 +5970,430 @@ body.eval-hidden .eval-rail {
   margin: 0;
 }
 
+/* --------------------------------------------------------------------------
+   Player Scout & External Monitoring
+   -------------------------------------------------------------------------- */
+
+.scout-fetch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.028), transparent 65%),
+    rgba(0, 0, 0, 0.14);
+}
+
+.scout-platform-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.scout-fetch-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px auto;
+  gap: 6px;
+  align-items: end;
+}
+
+.scout-control-field {
+  min-width: 0;
+}
+
+.scout-fetch-submit {
+  height: 34px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+
+.scout-players-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+
+.scout-player-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.16);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.scout-player-pill:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.scout-player-pill.is-active {
+  border-color: rgba(95, 215, 164, 0.45);
+  background: rgba(95, 215, 164, 0.12);
+  color: var(--text);
+}
+
+.scout-pill-plat {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.scout-pill-plat.is-chesscom {
+  background: rgba(95, 215, 164, 0.16);
+  color: var(--jade-bright);
+}
+
+.scout-pill-plat.is-lichess {
+  background: rgba(216, 178, 110, 0.16);
+  color: var(--brass-bright);
+}
+
+.scout-pill-count {
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.scout-profile-card,
+.scout-form-card,
+.scout-batch-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  margin-bottom: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.022), transparent 60%),
+    rgba(0, 0, 0, 0.13);
+}
+
+.scout-profile-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.scout-avatar {
+  flex: 0 0 auto;
+}
+
+.scout-profile-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.scout-profile-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scout-profile-name {
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+.scout-platform-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  text-transform: uppercase;
+  color: var(--jade);
+}
+
+.scout-platform-badge[data-platform="lichess"] {
+  color: var(--brass-bright);
+}
+
+.scout-profile-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.scout-ratings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.scout-rating-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-soft);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.scout-profile-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.scout-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scout-form-badge,
+.scout-streak-chip {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.scout-form-badge[data-status="peak"],
+.scout-form-badge[data-status="improving"] {
+  border-color: rgba(95, 215, 164, 0.38);
+  background: rgba(95, 215, 164, 0.12);
+  color: var(--jade-bright);
+}
+
+.scout-form-badge[data-status="steady"] {
+  border-color: rgba(216, 178, 110, 0.34);
+  background: rgba(216, 178, 110, 0.1);
+  color: var(--brass-bright);
+}
+
+.scout-form-badge[data-status="needs_focus"],
+.scout-form-badge[data-status="tilt_risk"] {
+  border-color: rgba(244, 114, 114, 0.38);
+  background: rgba(244, 114, 114, 0.12);
+  color: #f89898;
+}
+
+.scout-streak-chip[data-streak="win"] {
+  border-color: rgba(95, 215, 164, 0.32);
+  color: var(--jade-bright);
+}
+
+.scout-streak-chip[data-streak="loss"] {
+  border-color: rgba(244, 114, 114, 0.32);
+  color: #f89898;
+}
+
+.scout-insights {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 16px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-soft);
+}
+
+.scout-insight.is-positive { color: var(--jade-bright); }
+.scout-insight.is-warning { color: var(--brass-bright); }
+
+.scout-phases-card,
+.scout-openings-card {
+  margin-bottom: 9px;
+}
+
+.scout-phase-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.scout-phase-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.scout-phase-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-soft);
+}
+
+.scout-phase-val {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.scout-phase-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.scout-phase-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--jade-bright);
+  transition: width 0.25s ease;
+}
+
+.scout-phase-fill.is-middlegame { background: var(--brass-bright); }
+.scout-phase-fill.is-endgame { background: #7eb8ff; }
+
+.scout-color-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.scout-color-chip {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.14);
+  font-size: 11px;
+}
+
+.scout-color-label { color: var(--muted); }
+.scout-color-val { font-family: var(--font-mono); color: var(--text); }
+
+.scout-class-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.scout-class-pill {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.scout-openings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.scout-opening-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.scout-opening-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-soft);
+}
+
+.scout-opening-stats {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.scout-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scout-batch-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.scout-batch-actions .btn-primary {
+  flex: 1;
+}
+
+.scout-filters {
+  margin-bottom: 8px;
+}
+
+.scout-game-row.is-analyzing {
+  border-color: rgba(95, 215, 164, 0.45);
+}
+
+.scout-self-player {
+  color: var(--jade-bright);
+}
+
+.scout-outcome.is-win {
+  border-color: rgba(95, 215, 164, 0.34);
+  background: rgba(95, 215, 164, 0.09);
+  color: var(--jade-bright);
+}
+
+.scout-outcome.is-loss {
+  border-color: rgba(244, 114, 114, 0.34);
+  background: rgba(244, 114, 114, 0.09);
+  color: #f89898;
+}
+
+.scout-outcome.is-draw {
+  border-color: rgba(216, 178, 110, 0.3);
+  color: var(--brass);
+}
+
+.scout-pill-blunder {
+  border-color: rgba(244, 114, 114, 0.28);
+  color: #f89898;
+}
+
+:root[lang="fa"] .scout-form-badge,
+:root[lang="fa"] .scout-streak-chip,
+:root[lang="fa"] .scout-platform-badge {
+  font-family: var(--font-fa);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+:root[dir="rtl"] .scout-trend {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 .history-db {
   margin-top: 10px;
   padding: 10px;

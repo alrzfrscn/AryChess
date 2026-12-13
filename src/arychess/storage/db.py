@@ -144,6 +144,66 @@ CREATE TABLE IF NOT EXISTS reviews (
     FOREIGN KEY (game_id) REFERENCES games(game_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS games_updated_at ON games (updated_at DESC);
+CREATE TABLE IF NOT EXISTS tracked_players (
+    player_key TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL DEFAULT 'local',
+    platform TEXT NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT,
+    title TEXT,
+    profile_url TEXT,
+    ratings_json TEXT,
+    last_synced_at TEXT,
+    created_at TEXT
+);
+CREATE INDEX IF NOT EXISTS tracked_players_client_sync ON tracked_players (client_id, last_synced_at DESC);
+CREATE TABLE IF NOT EXISTS external_games (
+    id TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL DEFAULT 'local',
+    player_key TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    username TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    url TEXT,
+    played_at TEXT,
+    time_class TEXT,
+    time_control TEXT,
+    rated INTEGER,
+    white_name TEXT,
+    black_name TEXT,
+    white_rating INTEGER,
+    black_rating INTEGER,
+    player_color TEXT,
+    player_result TEXT,
+    result TEXT,
+    termination TEXT,
+    opening_eco TEXT,
+    opening_name TEXT,
+    total_plies INTEGER,
+    pgn TEXT,
+    analyzed INTEGER NOT NULL DEFAULT 0,
+    player_accuracy REAL,
+    opponent_accuracy REAL,
+    player_acpl REAL,
+    player_estimated_elo INTEGER,
+    opening_accuracy REAL,
+    middlegame_accuracy REAL,
+    endgame_accuracy REAL,
+    brilliant_count INTEGER NOT NULL DEFAULT 0,
+    great_count INTEGER NOT NULL DEFAULT 0,
+    best_count INTEGER NOT NULL DEFAULT 0,
+    inaccuracy_count INTEGER NOT NULL DEFAULT 0,
+    mistake_count INTEGER NOT NULL DEFAULT 0,
+    miss_count INTEGER NOT NULL DEFAULT 0,
+    blunder_count INTEGER NOT NULL DEFAULT 0,
+    review_preset TEXT,
+    review_signature TEXT,
+    archived_game_id TEXT,
+    analyzed_at TEXT,
+    FOREIGN KEY (player_key) REFERENCES tracked_players(player_key) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS external_games_player_played ON external_games (player_key, played_at DESC);
+CREATE INDEX IF NOT EXISTS external_games_client_sig ON external_games (client_id, review_signature);
 """
 
 
@@ -603,6 +663,388 @@ class GameStore:
                 }
             )
         return points
+
+    # -- tracked external players ----------------------------------------
+    @staticmethod
+    def make_player_key(client_id: str, platform: str, username: str) -> str:
+        return f"{client_id}:{platform.lower()}:{username.strip().lower()}"
+
+    @staticmethod
+    def make_external_game_id(
+        client_id: str, platform: str, username: str, external_id: str
+    ) -> str:
+        return f"{client_id}:{platform.lower()}:{username.strip().lower()}:{external_id}"
+
+    def upsert_tracked_player(
+        self,
+        profile: Mapping[str, Any],
+        *,
+        client_id: str = "local",
+        max_players_per_client: int | None = 20,
+    ) -> dict[str, Any]:
+        platform = str(profile.get("platform") or "").strip().lower()
+        username = str(profile.get("username") or "").strip()
+        if not platform or not username:
+            raise ValueError("Tracked player requires platform and username.")
+        clean_client = str(client_id or "local")
+        player_key = self.make_player_key(clean_client, platform, username)
+        now = _utc_now()
+        ratings_json = json.dumps(
+            dict(profile.get("ratings") or {}), ensure_ascii=False
+        )
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO tracked_players "
+                "(player_key, client_id, platform, username, display_name, title, "
+                "profile_url, ratings_json, last_synced_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(player_key) DO UPDATE SET "
+                "username = excluded.username, "
+                "display_name = COALESCE(excluded.display_name, tracked_players.display_name), "
+                "title = excluded.title, "
+                "profile_url = COALESCE(excluded.profile_url, tracked_players.profile_url), "
+                "ratings_json = excluded.ratings_json, "
+                "last_synced_at = excluded.last_synced_at",
+                (
+                    player_key,
+                    clean_client,
+                    platform,
+                    username,
+                    profile.get("display_name") or username,
+                    profile.get("title"),
+                    profile.get("profile_url"),
+                    ratings_json,
+                    now,
+                    now,
+                ),
+            )
+            if max_players_per_client is not None:
+                limit_val = max(1, int(max_players_per_client))
+                victims = self._conn.execute(
+                    "SELECT player_key FROM tracked_players WHERE client_id = ? "
+                    "ORDER BY last_synced_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+                    (clean_client, limit_val),
+                ).fetchall()
+                if victims:
+                    keys = [v[0] for v in victims]
+                    placeholders = ", ".join("?" for _ in keys)
+                    self._conn.execute(
+                        f"DELETE FROM tracked_players WHERE player_key IN ({placeholders})",
+                        keys,
+                    )
+            stored = self._conn.execute(
+                "SELECT * FROM tracked_players WHERE player_key = ?", (player_key,)
+            ).fetchone()
+            self._conn.commit()
+        return self._decode_player(dict(stored)) if stored else {}
+
+    @staticmethod
+    def _decode_player(row: dict[str, Any]) -> dict[str, Any]:
+        raw_ratings = row.get("ratings_json")
+        ratings: dict[str, Any] = {}
+        if isinstance(raw_ratings, str) and raw_ratings.strip():
+            try:
+                parsed = json.loads(raw_ratings)
+                if isinstance(parsed, dict):
+                    ratings = parsed
+            except ValueError:
+                ratings = {}
+        row["ratings"] = ratings
+        return row
+
+    def list_tracked_players(self, *, client_id: str = "local") -> list[dict[str, Any]]:
+        clean_client = str(client_id or "local")
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT p.*, "
+                "COUNT(g.id) AS total_games, "
+                "SUM(CASE WHEN g.analyzed = 1 THEN 1 ELSE 0 END) AS analyzed_games, "
+                "AVG(CASE WHEN g.analyzed = 1 THEN g.player_accuracy END) AS avg_accuracy, "
+                "AVG(CASE WHEN g.analyzed = 1 THEN g.player_estimated_elo END) AS avg_estimated_elo "
+                "FROM tracked_players p "
+                "LEFT JOIN external_games g ON g.player_key = p.player_key "
+                "WHERE p.client_id = ? "
+                "GROUP BY p.player_key "
+                "ORDER BY p.last_synced_at DESC, p.rowid DESC",
+                (clean_client,),
+            ).fetchall()
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            item = self._decode_player(dict(row))
+            item["total_games"] = int(item.get("total_games") or 0)
+            item["analyzed_games"] = int(item.get("analyzed_games") or 0)
+            avg_acc = item.get("avg_accuracy")
+            item["avg_accuracy"] = (
+                round(float(avg_acc), 1) if avg_acc is not None else None
+            )
+            avg_elo = item.get("avg_estimated_elo")
+            item["avg_estimated_elo"] = (
+                int(round(float(avg_elo))) if avg_elo is not None else None
+            )
+            items.append(item)
+        return items
+
+    def get_tracked_player(
+        self, player_key: str, *, client_id: str | None = None
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            if client_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM tracked_players WHERE player_key = ? AND client_id = ?",
+                    (str(player_key), str(client_id)),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM tracked_players WHERE player_key = ?",
+                    (str(player_key),),
+                ).fetchone()
+        return self._decode_player(dict(row)) if row is not None else None
+
+    def delete_tracked_player(
+        self, player_key: str, *, client_id: str | None = None
+    ) -> bool:
+        scope = " AND client_id = ?" if client_id is not None else ""
+        params: list[Any] = [str(player_key)]
+        if client_id is not None:
+            params.append(str(client_id))
+        with self._lock:
+            cursor = self._conn.execute(
+                f"DELETE FROM tracked_players WHERE player_key = ?{scope}", params
+            )
+            self._conn.commit()
+            return cursor.rowcount > 0
+
+    def upsert_external_games(
+        self,
+        player_key: str,
+        games: Sequence[Mapping[str, Any]],
+        *,
+        client_id: str = "local",
+        max_games_per_player: int | None = 100,
+    ) -> int:
+        clean_client = str(client_id or "local")
+        inserted = 0
+        with self._lock:
+            for item in games:
+                platform = str(item.get("platform") or "").strip().lower()
+                username = str(item.get("username") or "").strip()
+                external_id = str(item.get("external_id") or "").strip()
+                if not platform or not username or not external_id:
+                    continue
+                row_id = self.make_external_game_id(
+                    clean_client, platform, username, external_id
+                )
+                self._conn.execute(
+                    "INSERT INTO external_games "
+                    "(id, client_id, player_key, platform, username, external_id, url, "
+                    "played_at, time_class, time_control, rated, white_name, black_name, "
+                    "white_rating, black_rating, player_color, player_result, result, "
+                    "termination, opening_eco, opening_name, total_plies, pgn) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET "
+                    "url = excluded.url, "
+                    "played_at = COALESCE(excluded.played_at, external_games.played_at), "
+                    "time_class = COALESCE(excluded.time_class, external_games.time_class), "
+                    "time_control = COALESCE(excluded.time_control, external_games.time_control), "
+                    "white_rating = COALESCE(excluded.white_rating, external_games.white_rating), "
+                    "black_rating = COALESCE(excluded.black_rating, external_games.black_rating), "
+                    "opening_eco = COALESCE(external_games.opening_eco, excluded.opening_eco), "
+                    "opening_name = COALESCE(external_games.opening_name, excluded.opening_name), "
+                    "total_plies = excluded.total_plies, "
+                    "pgn = excluded.pgn",
+                    (
+                        row_id,
+                        clean_client,
+                        player_key,
+                        platform,
+                        username,
+                        external_id,
+                        item.get("url"),
+                        item.get("played_at"),
+                        item.get("time_class"),
+                        item.get("time_control"),
+                        1 if item.get("rated", True) else 0,
+                        item.get("white_name"),
+                        item.get("black_name"),
+                        item.get("white_rating"),
+                        item.get("black_rating"),
+                        item.get("player_color"),
+                        item.get("player_result"),
+                        item.get("result"),
+                        item.get("termination"),
+                        item.get("opening_eco"),
+                        item.get("opening_name"),
+                        int(item.get("total_plies") or 0),
+                        item.get("pgn"),
+                    ),
+                )
+                inserted += 1
+            if max_games_per_player is not None:
+                limit_val = max(1, int(max_games_per_player))
+                victims = self._conn.execute(
+                    "SELECT id FROM external_games WHERE player_key = ? "
+                    "ORDER BY analyzed DESC, played_at DESC, rowid DESC LIMIT -1 OFFSET ?",
+                    (player_key, limit_val),
+                ).fetchall()
+                if victims:
+                    ids = [v[0] for v in victims]
+                    placeholders = ", ".join("?" for _ in ids)
+                    self._conn.execute(
+                        f"DELETE FROM external_games WHERE id IN ({placeholders})",
+                        ids,
+                    )
+            self._conn.commit()
+        return inserted
+
+    def list_external_games(
+        self,
+        player_key: str,
+        *,
+        client_id: str | None = None,
+        time_class: str | None = None,
+        analyzed_only: bool | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        where = ["player_key = ?"]
+        params: list[Any] = [str(player_key)]
+        if client_id is not None:
+            where.append("client_id = ?")
+            params.append(str(client_id))
+        if time_class:
+            where.append("time_class = ?")
+            params.append(str(time_class).lower())
+        if analyzed_only is True:
+            where.append("analyzed = 1")
+        elif analyzed_only is False:
+            where.append("analyzed = 0")
+        clean_limit = max(1, min(int(limit), 200))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM external_games WHERE {' AND '.join(where)} "
+                "ORDER BY COALESCE(played_at, '') DESC, rowid DESC LIMIT ?",
+                [*params, clean_limit],
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_external_game(
+        self, ext_row_id: str, *, client_id: str | None = None
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            if client_id is not None:
+                row = self._conn.execute(
+                    "SELECT * FROM external_games WHERE id = ? AND client_id = ?",
+                    (str(ext_row_id), str(client_id)),
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT * FROM external_games WHERE id = ?",
+                    (str(ext_row_id),),
+                ).fetchone()
+        return dict(row) if row is not None else None
+
+    def save_external_game_review(
+        self,
+        ext_row_id: str,
+        *,
+        client_id: str,
+        metrics: Mapping[str, Any],
+        archived_game_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        now = _utc_now()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE external_games SET "
+                "analyzed = 1, "
+                "player_accuracy = ?, "
+                "opponent_accuracy = ?, "
+                "player_acpl = ?, "
+                "player_estimated_elo = ?, "
+                "opening_accuracy = ?, "
+                "middlegame_accuracy = ?, "
+                "endgame_accuracy = ?, "
+                "brilliant_count = ?, "
+                "great_count = ?, "
+                "best_count = ?, "
+                "inaccuracy_count = ?, "
+                "mistake_count = ?, "
+                "miss_count = ?, "
+                "blunder_count = ?, "
+                "opening_eco = COALESCE(?, opening_eco), "
+                "opening_name = COALESCE(?, opening_name), "
+                "review_preset = ?, "
+                "review_signature = ?, "
+                "archived_game_id = COALESCE(?, archived_game_id), "
+                "analyzed_at = ? "
+                "WHERE id = ? AND client_id = ?",
+                (
+                    metrics.get("player_accuracy"),
+                    metrics.get("opponent_accuracy"),
+                    metrics.get("player_acpl"),
+                    metrics.get("player_estimated_elo"),
+                    metrics.get("opening_accuracy"),
+                    metrics.get("middlegame_accuracy"),
+                    metrics.get("endgame_accuracy"),
+                    int(metrics.get("brilliant_count") or 0),
+                    int(metrics.get("great_count") or 0),
+                    int(metrics.get("best_count") or 0),
+                    int(metrics.get("inaccuracy_count") or 0),
+                    int(metrics.get("mistake_count") or 0),
+                    int(metrics.get("miss_count") or 0),
+                    int(metrics.get("blunder_count") or 0),
+                    metrics.get("opening_eco"),
+                    metrics.get("opening_name"),
+                    metrics.get("review_preset"),
+                    metrics.get("review_signature"),
+                    archived_game_id,
+                    now,
+                    str(ext_row_id),
+                    str(client_id),
+                ),
+            )
+            row = self._conn.execute(
+                "SELECT * FROM external_games WHERE id = ? AND client_id = ?",
+                (str(ext_row_id), str(client_id)),
+            ).fetchone()
+            self._conn.commit()
+        return dict(row) if row is not None else None
+
+    def update_external_game_archive_link(
+        self, ext_row_id: str, *, client_id: str, archived_game_id: str
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE external_games SET archived_game_id = ? "
+                "WHERE id = ? AND client_id = ?",
+                (str(archived_game_id), str(ext_row_id), str(client_id)),
+            )
+            self._conn.commit()
+
+    def sync_external_games_for_archive(
+        self,
+        *,
+        client_id: str,
+        archived_game_id: str,
+        report: Mapping[str, Any],
+    ) -> None:
+        """Update matching external_games rows when a loaded game finishes Review."""
+        from arychess.analysis.monitor import extract_review_metrics_for_player
+
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, player_color FROM external_games "
+                "WHERE client_id = ? AND archived_game_id = ?",
+                (str(client_id), str(archived_game_id)),
+            ).fetchall()
+        for row in rows:
+            metrics = extract_review_metrics_for_player(
+                report, str(row["player_color"] or "white")
+            )
+            self.save_external_game_review(
+                str(row["id"]),
+                client_id=str(client_id),
+                metrics=metrics,
+                archived_game_id=archived_game_id,
+            )
 
     def db_info(self) -> dict[str, Any]:
         path = str(self.path)
