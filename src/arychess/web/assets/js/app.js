@@ -341,7 +341,6 @@ function renderAll() {
   const reviewSignature = game.review?.status === "complete" ? game.review.signature : "";
   if (reviewSignature && reviewSignature !== lastReviewSignature) {
     lastReviewSignature = reviewSignature;
-    historyPanel?.refreshCount();
   }
   syncArrows();
   renderReviewCta(game);
@@ -754,7 +753,6 @@ function applyState(state, { autoOrient = false } = {}) {
   syncRoomSocket(state);
   renderAll();
   if (gameChanged && (state.source === "pgn" || state.status?.state !== "in_progress")) {
-    historyPanel?.refreshCount();
   }
   app.stateFingerprint = stateFingerprint(state);
   scheduleClientAnalysis();
@@ -938,7 +936,6 @@ async function playMove(uci) {
 
 function announceOutcome(previous, next) {
   if (!previous || previous.status.state !== "in_progress" || next.status.state === "in_progress") return;
-  historyPanel?.refreshCount();
   if (next.status.state === "timeout") {
     sound.play("timeout");
     toast({
@@ -1022,7 +1019,6 @@ async function openSharedGame(gameId) {
     applyState(state, { autoOrient: true });
     clearUrlParams("game");
     tabs.setActive(state.restored_review ? "review" : "moves");
-    historyPanel?.refreshCount();
     if (state.restored_review) {
       toast({
         title: "Shared review opened",
@@ -2062,6 +2058,7 @@ function wireShell() {
 
   scoutPanel = new ScoutPanel({
     wasm: clientEngine(),
+    confirmDialog: refs.confirmDialog,
     isClientEngine: () => app.engineMode === "client_wasm",
     onOpen: (state, { review } = {}) => {
       clearUrlParams("game", "room");
@@ -2076,7 +2073,6 @@ function wireShell() {
       } else {
         tabs.setActive("moves");
       }
-      historyPanel?.refreshCount();
     },
   });
 
@@ -2091,7 +2087,6 @@ function wireShell() {
       } else {
         tabs.setActive("moves");
       }
-      historyPanel?.refreshCount();
     },
   });
 
@@ -2289,7 +2284,6 @@ function wireShell() {
     setBoardTheme: (name) => applyBoardTheme(name),
     getHistoryData: () => historyPanel?.data || null,
     refreshHistory: () => historyPanel?.refresh({ silent: true }),
-    refreshHistoryCount: () => historyPanel?.refreshCount(),
     listHistory: (limit, offset, mode, query) =>
       call("list_archived_games", limit, offset, mode, query),
     loadArchived: (gameId) => call("load_archived_game", gameId),
@@ -2450,8 +2444,6 @@ async function bootstrap() {
     if (sharedGame) await openSharedGame(sharedGame);
     const sharedRoom = requestedRoomId();
     if (sharedRoom) await joinRoom(sharedRoom);
-    historyPanel?.refreshCount();
-    scoutPanel?.refreshCount();
     bridgeStatus("ready", info);
     if (shouldPollServerEngine()) {
       await pushAnalysisOptions();

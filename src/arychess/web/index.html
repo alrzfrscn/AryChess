@@ -245,9 +245,6 @@
                 <span class="nav-label" data-i18n="nav.scout">Import Online</span>
                 <span class="nav-sub" data-i18n="nav.scout_sub">Chess.com · Lichess</span>
               </span>
-              <span class="nav-tail">
-                <span class="nav-badge nav-badge-count" id="scout-nav-count">0</span>
-              </span>
             </button>
             <button type="button" class="nav-item" data-open-tab="import">
               <span class="nav-icon"><svg class="icon"><use href="#i-upload" /></svg></span>
@@ -260,10 +257,7 @@
               <span class="nav-icon"><svg class="icon"><use href="#i-archive" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.history">History / Archive</span>
-                <span class="nav-sub" data-i18n="history.eyebrow">Archive</span>
-              </span>
-              <span class="nav-tail">
-                <span class="nav-badge nav-badge-count" id="history-nav-count">0</span>
+                <span class="nav-sub" data-i18n="nav.history_sub">Saved games</span>
               </span>
             </button>
           </section>
@@ -610,12 +604,6 @@
             tabindex="0"
             hidden
           >
-            <div class="panel-back-bar">
-              <button type="button" class="panel-back-btn" data-open-tab="moves">
-                <svg class="icon"><use href="#i-arrow-left" /></svg>
-                <span data-i18n="nav.back_to_game">← Back to Game</span>
-              </button>
-            </div>
             <div class="panel-head">
               <div>
                 <p class="eyebrow" data-i18n="scout.eyebrow">Chess.com · Lichess</p>
@@ -624,6 +612,55 @@
               <span class="panel-chip panel-chip-warm" id="scout-state-chip" data-i18n="scout.chip_idle">Online</span>
             </div>
 
+            <div class="scout-subtabs" id="scout-subtabs" role="tablist" aria-label="Import Online sections">
+              <button
+                type="button"
+                role="tab"
+                class="scout-subtab is-active"
+                id="scout-tab-games"
+                data-scout-tab="games"
+                aria-selected="true"
+                aria-controls="scout-pane-games"
+              >
+                <span data-i18n="scout.tab_games">Games</span>
+                <span class="tab-count" id="scout-tab-games-count">0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="scout-subtab"
+                id="scout-tab-overview"
+                data-scout-tab="overview"
+                aria-selected="false"
+                aria-controls="scout-pane-overview"
+                tabindex="-1"
+              >
+                <span data-i18n="scout.tab_overview">Overview</span>
+                <span class="tab-count tab-count-warm" id="scout-tab-overview-count">0/0</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                class="scout-subtab"
+                id="scout-tab-profile"
+                data-scout-tab="profile"
+                aria-selected="false"
+                aria-controls="scout-pane-profile"
+                tabindex="-1"
+              >
+                <span data-i18n="scout.tab_profile">Profile</span>
+                <span class="tab-count" id="scout-tab-profile-count">0</span>
+              </button>
+              <span class="tab-ink scout-tab-ink" id="scout-tab-ink" aria-hidden="true"></span>
+            </div>
+
+            <div
+              class="scout-pane"
+              id="scout-pane-profile"
+              role="tabpanel"
+              aria-labelledby="scout-tab-profile"
+              hidden
+            >
             <form class="scout-fetch-card" id="scout-fetch-form">
               <div class="segmented scout-platform-switch" id="scout-platform" role="group" aria-label="Platform">
                 <button type="button" class="segmented-btn is-active" data-scout-platform="chesscom" aria-pressed="true" data-i18n="scout.platform_chesscom">
@@ -684,45 +721,20 @@
               </div>
             </form>
 
-            <div class="scout-players-strip" id="scout-players-strip" hidden></div>
-
-            <div class="history-empty" id="scout-empty">
+            <div class="scout-profile-head">
+              <span class="field-label" data-i18n="scout.profile_title">Your profiles</span>
+            </div>
+            <div class="scout-profile-list" id="scout-profile-list"></div>
+            <div class="history-empty" id="scout-profile-empty">
               <span class="move-empty-icon"><svg class="icon"><use href="#i-globe" /></svg></span>
               <p class="move-empty-title" data-i18n="scout.empty_title">No players tracked yet</p>
               <p class="move-empty-copy" data-i18n="scout.empty_copy">
-                Enter a Chess.com or Lichess username above to extract their games, run Stockfish review, and monitor player performance.
+                Add a Chess.com or Lichess profile above to extract their games, run Stockfish review, and monitor player performance.
               </p>
+            </div>
             </div>
 
             <div class="scout-monitor" id="scout-monitor" hidden>
-              <div class="scout-subtabs" id="scout-subtabs" role="tablist" aria-label="Import Online sections">
-                <button
-                  type="button"
-                  role="tab"
-                  class="scout-subtab is-active"
-                  id="scout-tab-games"
-                  data-scout-tab="games"
-                  aria-selected="true"
-                  aria-controls="scout-pane-games"
-                >
-                  <span data-i18n="scout.tab_games">Games</span>
-                  <span class="tab-count" id="scout-tab-games-count">0</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  class="scout-subtab"
-                  id="scout-tab-overview"
-                  data-scout-tab="overview"
-                  aria-selected="false"
-                  aria-controls="scout-pane-overview"
-                  tabindex="-1"
-                >
-                  <span data-i18n="scout.tab_overview">Overview</span>
-                  <span class="tab-count tab-count-warm" id="scout-tab-overview-count">0/0</span>
-                </button>
-                <span class="tab-ink scout-tab-ink" id="scout-tab-ink" aria-hidden="true"></span>
-              </div>
 
               <div
                 class="scout-pane is-active"
@@ -730,33 +742,10 @@
                 role="tabpanel"
                 aria-labelledby="scout-tab-games"
               >
-                <section class="scout-profile-card" aria-label="Tracked player profile">
-                  <div class="scout-profile-top">
-                    <div class="avatar scout-avatar" id="scout-avatar">P</div>
-                    <div class="scout-profile-copy">
-                      <div class="scout-profile-name-row">
-                        <span class="player-title" id="scout-player-title" hidden></span>
-                        <strong class="scout-profile-name" id="scout-player-name">—</strong>
-                        <span class="scout-platform-badge" id="scout-player-platform">Chess.com</span>
-                      </div>
-                      <div class="scout-profile-meta">
-                        <span id="scout-player-synced">—</span>
-                        <a class="settings-link" id="scout-player-link" href="#" target="_blank" rel="noopener noreferrer" data-i18n="scout.profile_link">Open profile</a>
-                      </div>
-                    </div>
-                  </div>
-                  <div class="scout-ratings" id="scout-ratings"></div>
-                  <div class="scout-profile-actions">
-                    <button type="button" class="btn btn-quiet btn-compact" id="btn-scout-sync">
-                      <svg class="icon"><use href="#i-reset" /></svg>
-                      <span data-i18n="scout.sync_btn">Sync</span>
-                    </button>
-                    <button type="button" class="btn btn-danger btn-compact" id="btn-scout-remove">
-                      <svg class="icon"><use href="#i-trash" /></svg>
-                      <span data-i18n="scout.remove_btn">Remove</span>
-                    </button>
-                  </div>
-                </section>
+                <button type="button" class="btn btn-primary scout-fetch-submit scout-quick-fetch" id="btn-scout-fetch-top">
+                  <svg class="icon"><use href="#i-download" /></svg>
+                  <span id="btn-scout-fetch-top-label" data-i18n="scout.fetch_btn">Fetch games</span>
+                </button>
 
                 <div class="segmented history-mode scout-filters" id="scout-filters" role="group" aria-label="Game filter">
                   <button type="button" class="segmented-btn is-active" data-scout-filter="all" aria-pressed="true" data-i18n="scout.filter_all">All</button>
@@ -770,6 +759,10 @@
                 <p class="history-trend-empty" id="scout-games-empty" hidden data-i18n="scout.no_games_match">
                   No fetched games match this filter.
                 </p>
+                <button type="button" class="btn btn-quiet scout-fetch-more" id="btn-scout-fetch-more" hidden>
+                  <svg class="icon"><use href="#i-download" /></svg>
+                  <span id="btn-scout-fetch-more-label" data-i18n="scout.fetch_more_btn">Fetch 10 more games</span>
+                </button>
               </div>
 
               <div

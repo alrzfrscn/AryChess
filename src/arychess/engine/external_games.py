@@ -129,6 +129,22 @@ def _coerce_limit(raw: Any, default: int = 20) -> int:
     return value
 
 
+def _coerce_offset(raw: Any) -> int:
+    if raw is None:
+        return 0
+    if isinstance(raw, bool):
+        raise InvalidInputError("Game offset must be a whole number from 0 to 500.")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise InvalidInputError("Game offset must be a whole number from 0 to 500.") from exc
+    if value < 0 or value > 500:
+        raise InvalidInputError(
+            "Game offset must be between 0 and 500.", details={"offset": value}
+        )
+    return value
+
+
 def _default_http_get(url: str, headers: dict[str, str]) -> tuple[int, str]:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme != "https" or parsed.hostname not in _ALLOWED_HOSTS:
@@ -294,6 +310,7 @@ def _fetch_chesscom(
     limit: int,
     time_class: str | None,
     http_get: HttpGetter,
+    offset: int = 0,
 ) -> dict[str, Any]:
     slug = username.lower()
     encoded = urllib.parse.quote(slug, safe="")
@@ -332,8 +349,11 @@ def _fetch_chesscom(
 
     games: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
-    # Fetch up to 6 monthly archives from newest to oldest until limit is met.
-    for archive_url in reversed(archive_urls[-6:]):
+    skipped = 0
+    # Fetch monthly archives from newest to oldest until limit is met.
+    # First fetches only scan the newest 6 months; an offset (Fetch more)
+    # may have to walk further back to find older games.
+    for archive_url in reversed(archive_urls if offset else archive_urls[-6:]):
         if len(games) >= limit:
             break
         month_raw = _get_json(archive_url, http_get)
@@ -378,6 +398,9 @@ def _fetch_chesscom(
             if ext_id in seen_ids:
                 continue
             seen_ids.add(ext_id)
+            if skipped < offset:
+                skipped += 1
+                continue
 
             loser_res = (
                 str(black.get("result") or "")
@@ -466,6 +489,7 @@ def _fetch_lichess(
     limit: int,
     time_class: str | None,
     http_get: HttpGetter,
+    offset: int = 0,
 ) -> dict[str, Any]:
     encoded = urllib.parse.quote(username, safe="")
     profile_raw = _get_json(f"https://lichess.org/api/user/{encoded}", http_get)
@@ -482,7 +506,7 @@ def _fetch_lichess(
                 ratings[label] = int(perf["rating"])
 
     params: dict[str, str] = {
-        "max": str(limit),
+        "max": str(limit + offset),
         "pgnInJson": "true",
         "opening": "true",
         "clocks": "false",
@@ -512,7 +536,7 @@ def _fetch_lichess(
     slug = canonical_user.lower()
     games: list[dict[str, Any]] = []
     for line in ndjson_text.splitlines():
-        if len(games) >= limit:
+        if len(games) >= limit + offset:
             break
         cleaned = line.strip()
         if not cleaned:
@@ -595,6 +619,7 @@ def _fetch_lichess(
             }
         )
 
+    games = games[offset : offset + limit]
     profile = {
         "platform": "lichess",
         "username": canonical_user,
@@ -615,19 +640,32 @@ def fetch_external_player(
     limit: int = 20,
     time_class: str | None = None,
     http_get: HttpGetter | None = None,
+    offset: int = 0,
 ) -> dict[str, Any]:
-    """Fetch a player's profile and recent standard games from Chess.com or Lichess."""
+    """Fetch a player's profile and standard games from Chess.com or Lichess.
+
+    ``offset`` skips that many newest matching games (Fetch more = next slice).
+    """
 
     clean_platform = normalize_platform(platform)
     clean_username = parse_username_input(clean_platform, username)
     clean_limit = _coerce_limit(limit, default=20)
     clean_tc = _normalize_time_class(time_class)
+    clean_offset = _coerce_offset(offset)
     getter = http_get or _default_http_get
 
     if clean_platform == "chesscom":
         return _fetch_chesscom(
-            clean_username, limit=clean_limit, time_class=clean_tc, http_get=getter
+            clean_username,
+            limit=clean_limit,
+            time_class=clean_tc,
+            http_get=getter,
+            offset=clean_offset,
         )
     return _fetch_lichess(
-        clean_username, limit=clean_limit, time_class=clean_tc, http_get=getter
+        clean_username,
+        limit=clean_limit,
+        time_class=clean_tc,
+        http_get=getter,
+        offset=clean_offset,
     )

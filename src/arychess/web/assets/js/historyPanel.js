@@ -1,8 +1,7 @@
 /** Local archive dashboard: KPI strip, performance trend, filters and actions. */
 
-import { bridgeMode, call, clientId, clientStorageKey, errorMessage, getJson, shareGameUrl } from "./api.js";
+import { bridgeMode, call, clientId, clientStorageKey, errorMessage, shareGameUrl } from "./api.js";
 import { getLang, t, translateColor, translateErrorMessage } from "./i18n.js";
-import { app } from "./state.js";
 import { askConfirm, copyText, downloadText, el, svgEl, toast } from "./ui.js";
 
 function modeLabel(mode) {
@@ -104,8 +103,6 @@ export class HistoryPanel {
       copyKey: document.getElementById("btn-history-copy-key"),
       restoreKey: document.getElementById("btn-history-restore-key"),
       confirm: document.getElementById("confirm-dialog"),
-      navCount: document.getElementById("history-nav-count"),
-      tabCount: document.getElementById("history-tab-count"),
     };
 
     this.wire();
@@ -154,12 +151,6 @@ export class HistoryPanel {
     this.refs.reset?.addEventListener("click", () => this.reset());
   }
 
-  setCount(total) {
-    const value = String(Math.max(0, Number(total) || 0));
-    if (this.refs.navCount) this.refs.navCount.textContent = value;
-    if (this.refs.tabCount) this.refs.tabCount.textContent = value;
-  }
-
   async refresh({ silent = false } = {}) {
     if (!this.refs.list) return;
     const sequence = ++this.seq;
@@ -183,28 +174,6 @@ export class HistoryPanel {
     }
   }
 
-  async refreshCount() {
-    try {
-      let data;
-      if (bridgeMode() === "http" && Boolean(app.apiInfo?.capabilities?.stateless_get)) {
-        try {
-          data = await getJson("/api/archive/count");
-        } catch (error) {
-          if (error && error.status === 404) {
-            data = await call("list_archived_games", 0, 0, null, null, false);
-          } else {
-            throw error;
-          }
-        }
-      } else {
-        data = await call("list_archived_games", 0, 0, null, null, false);
-      }
-      this.setCount(data.total);
-    } catch {
-      // A missing count is cosmetic; the panel reports real errors.
-    }
-  }
-
   render() {
     const data = this.data || {};
     const stats = data.stats || {};
@@ -223,7 +192,6 @@ export class HistoryPanel {
         ? t("history.reviewed_chip", { count: stats.reviewed || 0 })
         : t("history.empty_chip");
     }
-    this.setCount(stats.total);
     this.renderTrend(data.trend || []);
     this.renderList();
     this.renderDb(data.db_info);
@@ -550,7 +518,6 @@ export class HistoryPanel {
           : `${row.white_name || t("color.white")} vs ${row.black_name || t("color.black")}.`,
         kind: "success",
       });
-      this.refreshCount();
     } catch (error) {
       this.notify({ title: t("history.open_error"), description: translateErrorMessage(errorMessage(error)), kind: "error" });
     } finally {

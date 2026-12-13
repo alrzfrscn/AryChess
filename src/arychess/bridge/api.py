@@ -1530,6 +1530,7 @@ class AryChessApi:
         username: str,
         limit: int = 20,
         time_class: str | None = None,
+        offset: int = 0,
     ) -> dict[str, Any]:
         """Fetch Chess.com or Lichess games for a player and store them locally."""
 
@@ -1541,6 +1542,7 @@ class AryChessApi:
                 username=username,
                 limit=limit,
                 time_class=time_class,
+                offset=offset,
             )
         )
 
@@ -2412,9 +2414,10 @@ def _fetch_external_player_data(
     username: str,
     limit: int = 20,
     time_class: str | None = None,
+    offset: int = 0,
 ) -> dict[str, Any]:
     fetched = fetch_external_games(
-        platform, username, limit=limit, time_class=time_class
+        platform, username, limit=limit, time_class=time_class, offset=offset
     )
     profile = fetched["profile"]
     games = fetched["games"]
@@ -2807,6 +2810,7 @@ def stateless_fetch_external_player(
     username: str,
     limit: int = 20,
     time_class: str | None = None,
+    offset: int = 0,
 ) -> dict[str, Any]:
     return _run_stateless(
         lambda: _fetch_external_player_data(
@@ -2816,6 +2820,7 @@ def stateless_fetch_external_player(
             username=username,
             limit=limit,
             time_class=time_class,
+            offset=offset,
         )
     )
 

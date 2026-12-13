@@ -20,13 +20,6 @@ function platformShort(platform) {
   return platform === "lichess" ? "LI" : "CC";
 }
 
-function avatarInitials(name) {
-  const clean = String(name || "P").trim();
-  const parts = clean.split(/[\s_-]+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return clean.slice(0, 2).toUpperCase() || "P";
-}
-
 function timeClassLabel(tc) {
   if (!tc) return "";
   const key = `scout.tc_${String(tc).toLowerCase()}`;
@@ -45,11 +38,12 @@ function insightText(item) {
 }
 
 export class ScoutPanel {
-  constructor({ onOpen, wasm = null, isClientEngine = () => true, notify = toast } = {}) {
+  constructor({ onOpen, wasm = null, isClientEngine = () => true, notify = toast, confirmDialog = null } = {}) {
     this.onOpen = onOpen || (() => {});
     this.wasm = wasm;
     this.isClientEngine = isClientEngine;
     this.notify = notify;
+    this.confirmDialog = confirmDialog || document.getElementById("confirm-dialog");
 
     this.platform = "chesscom";
     this.players = [];
@@ -61,6 +55,7 @@ export class ScoutPanel {
     this.preset = "fast";
     this.batchScope = "20";
     this.fetching = false;
+    this.noMoreOlder = false;
     this.busy = false;
     this.batchRunning = false;
     this.batchCancelled = false;
@@ -74,31 +69,28 @@ export class ScoutPanel {
       limit: document.getElementById("scout-limit"),
       fetchBtn: document.getElementById("btn-scout-fetch"),
       fetchLabel: document.getElementById("btn-scout-fetch-label"),
+      quickFetchBtn: document.getElementById("btn-scout-fetch-top"),
+      quickFetchLabel: document.getElementById("btn-scout-fetch-top-label"),
+      fetchMoreBtn: document.getElementById("btn-scout-fetch-more"),
+      fetchMoreLabel: document.getElementById("btn-scout-fetch-more-label"),
       feedback: document.getElementById("scout-feedback"),
       feedbackTitle: document.getElementById("scout-feedback-title"),
       feedbackCopy: document.getElementById("scout-feedback-copy"),
       chip: document.getElementById("scout-state-chip"),
-      navCount: document.getElementById("scout-nav-count"),
-      playersStrip: document.getElementById("scout-players-strip"),
-      empty: document.getElementById("scout-empty"),
+      profileEmpty: document.getElementById("scout-profile-empty"),
+      profileList: document.getElementById("scout-profile-list"),
       monitor: document.getElementById("scout-monitor"),
       subtabs: document.getElementById("scout-subtabs"),
       tabInk: document.getElementById("scout-tab-ink"),
       tabGames: document.getElementById("scout-tab-games"),
       tabOverview: document.getElementById("scout-tab-overview"),
+      tabProfile: document.getElementById("scout-tab-profile"),
       tabGamesCount: document.getElementById("scout-tab-games-count"),
       tabOverviewCount: document.getElementById("scout-tab-overview-count"),
+      tabProfileCount: document.getElementById("scout-tab-profile-count"),
       paneGames: document.getElementById("scout-pane-games"),
       paneOverview: document.getElementById("scout-pane-overview"),
-      avatar: document.getElementById("scout-avatar"),
-      playerTitle: document.getElementById("scout-player-title"),
-      playerName: document.getElementById("scout-player-name"),
-      playerPlatform: document.getElementById("scout-player-platform"),
-      playerSynced: document.getElementById("scout-player-synced"),
-      playerLink: document.getElementById("scout-player-link"),
-      ratings: document.getElementById("scout-ratings"),
-      syncBtn: document.getElementById("btn-scout-sync"),
-      removeBtn: document.getElementById("btn-scout-remove"),
+      paneProfile: document.getElementById("scout-pane-profile"),
       formBadge: document.getElementById("scout-form-badge"),
       streakChip: document.getElementById("scout-streak-chip"),
       insights: document.getElementById("scout-insights"),
@@ -129,7 +121,6 @@ export class ScoutPanel {
       filters: document.getElementById("scout-filters"),
       gamesList: document.getElementById("scout-games-list"),
       gamesEmpty: document.getElementById("scout-games-empty"),
-      confirm: document.getElementById("confirm-dialog"),
     };
 
     this.wire();
@@ -139,12 +130,7 @@ export class ScoutPanel {
     this.refs.platformGroup?.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-scout-platform]");
       if (!btn || this.fetching) return;
-      this.platform = btn.dataset.scoutPlatform || "chesscom";
-      for (const item of this.refs.platformGroup.querySelectorAll("[data-scout-platform]")) {
-        const active = item === btn;
-        item.classList.toggle("is-active", active);
-        item.setAttribute("aria-pressed", String(active));
-      }
+      this.setPlatform(btn.dataset.scoutPlatform || "chesscom");
       this.hideFeedback();
     });
 
@@ -153,14 +139,15 @@ export class ScoutPanel {
       this.fetchPlayer();
     });
 
-    this.refs.playersStrip?.addEventListener("click", (event) => {
-      const btn = event.target.closest("[data-player-key]");
-      if (!btn || this.batchRunning) return;
-      this.selectPlayer(btn.dataset.playerKey);
+    // Green quick-fetch at the top of the Games list: same fetch as the
+    // Profile form, but for the active tracked player without switching tabs.
+    this.refs.quickFetchBtn?.addEventListener("click", () => {
+      const player = this.monitor?.player;
+      if (!player) return;
+      this.fetchPlayer({ platform: player.platform, username: player.username });
     });
 
-    this.refs.syncBtn?.addEventListener("click", () => this.syncActivePlayer());
-    this.refs.removeBtn?.addEventListener("click", () => this.removeActivePlayer());
+    this.refs.fetchMoreBtn?.addEventListener("click", () => this.fetchMore());
 
     this.refs.presets?.addEventListener("click", (event) => {
       const btn = event.target.closest("[data-scout-preset]");
@@ -241,10 +228,19 @@ export class ScoutPanel {
     });
   }
 
-  setCount(total) {
-    if (this.refs.navCount) {
-      this.refs.navCount.textContent = String(Math.max(0, Number(total) || 0));
+  setPlatform(platform) {
+    this.platform = platform === "lichess" ? "lichess" : "chesscom";
+    for (const item of this.refs.platformGroup?.querySelectorAll("[data-scout-platform]") || []) {
+      const active = item.dataset.scoutPlatform === this.platform;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-pressed", String(active));
     }
+  }
+
+  syncProfileForm(player) {
+    if (!player) return;
+    if (player.platform) this.setPlatform(player.platform);
+    if (this.refs.username && player.username) this.refs.username.value = player.username;
   }
 
   showFeedback(title, copy) {
@@ -258,21 +254,10 @@ export class ScoutPanel {
     if (this.refs.feedback) this.refs.feedback.hidden = true;
   }
 
-  async refreshCount() {
-    try {
-      const data = await call("list_tracked_players");
-      this.players = Array.isArray(data?.players) ? data.players : [];
-      this.setCount(this.players.length);
-    } catch {
-      // Non-fatal on initial boot.
-    }
-  }
-
   async refresh({ silent = false } = {}) {
     try {
       const data = await call("list_tracked_players");
       this.players = Array.isArray(data?.players) ? data.players : [];
-      this.setCount(this.players.length);
       if (this.activePlayerKey && this.players.some((p) => p.player_key === this.activePlayerKey)) {
         await this.selectPlayer(this.activePlayerKey, { silent: true });
       } else if (this.players.length > 0) {
@@ -303,31 +288,34 @@ export class ScoutPanel {
     this.render();
   }
 
-  async fetchPlayer() {
+  async fetchPlayer({ platform = null, username = null } = {}) {
     if (this.fetching || this.batchRunning) return;
-    const rawUser = (this.refs.username?.value || "").trim();
+    const rawUser = String(username ?? this.refs.username?.value ?? "").trim();
     if (!rawUser) {
       this.refs.username?.focus();
       return;
     }
+    const fetchPlatform = platform || this.platform;
     this.hideFeedback();
     this.fetching = true;
     this.syncFetchButton();
     const limit = Number(this.refs.limit?.value || 20);
     const timeClass = (this.refs.timeClass?.value || "").trim() || null;
     try {
-      const data = await call("fetch_external_player", this.platform, rawUser, limit, timeClass);
+      const data = await call("fetch_external_player", fetchPlatform, rawUser, limit, timeClass);
       this.players = Array.isArray(data.players) ? data.players : [];
       this.activePlayerKey = data.player?.player_key || null;
       this.monitor = data.monitor || null;
       this.games = Array.isArray(data.games) ? data.games : [];
-      this.setCount(this.players.length);
+      this.noMoreOlder = false;
+      this.syncProfileForm(data.player);
       this.render();
+      this.setSubTab("games");
       this.notify({
         title: t("scout.fetched_toast", { count: data.fetched_count ?? this.games.length }),
         description: t("scout.fetched_desc", {
           user: data.player?.username || rawUser,
-          platform: platformLabel(this.platform),
+          platform: platformLabel(fetchPlatform),
         }),
         kind: "success",
       });
@@ -337,27 +325,84 @@ export class ScoutPanel {
     } finally {
       this.fetching = false;
       this.syncFetchButton();
+      this.syncFetchMoreButton();
+    }
+  }
+
+  async fetchMore() {
+    const player = this.monitor?.player;
+    if (!player || this.fetching || this.batchRunning || this.noMoreOlder) return;
+    const before = this.games.length;
+    this.fetching = true;
+    this.syncFetchButton();
+    // shortcut: the speed filter is whatever the Profile form currently shows;
+    // the original fetch settings are not persisted per tracked player.
+    const timeClass = (this.refs.timeClass?.value || "").trim() || null;
+    try {
+      const data = await call(
+        "fetch_external_player",
+        player.platform,
+        player.username,
+        10,
+        timeClass,
+        before,
+      );
+      this.players = Array.isArray(data.players) ? data.players : this.players;
+      this.activePlayerKey = data.player?.player_key || this.activePlayerKey;
+      this.monitor = data.monitor || this.monitor;
+      this.games = Array.isArray(data.games) ? data.games : this.games;
+      const fetched = Number(data.fetched_count || 0);
+      if (fetched < 10) this.noMoreOlder = true;
+      this.render();
+      const added = this.games.length - before;
+      if (added > 0) {
+        this.notify({
+          title: t("scout.fetched_toast", { count: added }),
+          description: t("scout.fetched_desc", {
+            user: player.username,
+            platform: platformLabel(player.platform),
+          }),
+          kind: "success",
+        });
+      } else {
+        this.notify({
+          title: t("scout.fetch_more_none"),
+          description: `${player.username} · ${platformLabel(player.platform)}`,
+          kind: "info",
+        });
+      }
+    } catch (error) {
+      this.notify({
+        title: t("scout.fetch_error"),
+        description: translateErrorMessage(errorMessage(error)),
+        kind: "error",
+      });
+    } finally {
+      this.fetching = false;
+      this.syncFetchButton();
+      this.syncFetchMoreButton();
     }
   }
 
   syncFetchButton() {
+    const label = this.fetching ? t("scout.fetching_btn") : t("scout.fetch_btn");
     if (this.refs.fetchBtn) this.refs.fetchBtn.disabled = this.fetching;
-    if (this.refs.fetchLabel) {
-      this.refs.fetchLabel.textContent = this.fetching ? t("scout.fetching_btn") : t("scout.fetch_btn");
-    }
+    if (this.refs.quickFetchBtn) this.refs.quickFetchBtn.disabled = this.fetching;
+    if (this.refs.fetchLabel) this.refs.fetchLabel.textContent = label;
+    if (this.refs.quickFetchLabel) this.refs.quickFetchLabel.textContent = label;
   }
 
-  async syncActivePlayer() {
-    const player = this.monitor?.player;
-    if (!player || this.fetching || this.batchRunning) return;
-    this.platform = player.platform;
-    for (const item of this.refs.platformGroup?.querySelectorAll("[data-scout-platform]") || []) {
-      const active = item.dataset.scoutPlatform === this.platform;
-      item.classList.toggle("is-active", active);
-      item.setAttribute("aria-pressed", String(active));
+  syncFetchMoreButton() {
+    const btn = this.refs.fetchMoreBtn;
+    if (!btn) return;
+    // Storage keeps at most 100 games per player (oldest unanalyzed pruned).
+    btn.hidden = this.noMoreOlder || !this.monitor?.player || this.games.length >= 100;
+    btn.disabled = this.fetching || this.batchRunning;
+    if (this.refs.fetchMoreLabel) {
+      this.refs.fetchMoreLabel.textContent = this.fetching
+        ? t("scout.fetching_btn")
+        : t("scout.fetch_more_btn");
     }
-    if (this.refs.username) this.refs.username.value = player.username;
-    await this.fetchPlayer();
   }
 
   async selectPlayer(playerKey, { silent = false } = {}) {
@@ -367,6 +412,7 @@ export class ScoutPanel {
       this.activePlayerKey = playerKey;
       this.monitor = data.monitor || null;
       this.games = Array.isArray(data.games) ? data.games : [];
+      this.noMoreOlder = false;
       this.render();
     } catch (error) {
       if (!silent) {
@@ -376,43 +422,6 @@ export class ScoutPanel {
           kind: "error",
         });
       }
-    }
-  }
-
-  async removeActivePlayer() {
-    const player = this.monitor?.player;
-    if (!player || this.busy || this.batchRunning) return;
-    const confirmed = await askConfirm(this.refs.confirm, {
-      eyebrow: t("scout.eyebrow"),
-      title: t("scout.remove_confirm_title"),
-      copy: t("scout.remove_confirm_copy", {
-        user: player.username,
-        count: this.games.length,
-      }),
-      acceptLabel: t("scout.remove_btn"),
-    });
-    if (!confirmed) return;
-    this.busy = true;
-    try {
-      const res = await call("delete_tracked_player", player.player_key);
-      this.players = Array.isArray(res.players) ? res.players : [];
-      this.setCount(this.players.length);
-      if (this.players.length > 0) {
-        await this.selectPlayer(this.players[0].player_key, { silent: true });
-      } else {
-        this.activePlayerKey = null;
-        this.monitor = null;
-        this.games = [];
-        this.render();
-      }
-    } catch (error) {
-      this.notify({
-        title: t("toast.action_failed"),
-        description: translateErrorMessage(errorMessage(error)),
-        kind: "error",
-      });
-    } finally {
-      this.busy = false;
     }
   }
 
@@ -434,22 +443,26 @@ export class ScoutPanel {
   }
 
   setSubTab(name) {
-    const next = name === "overview" ? "overview" : "games";
+    let next = ["games", "overview", "profile"].includes(name) ? name : "games";
+    // Without a tracked profile there is nothing to list yet: land on Profile.
+    if (!this.monitor?.player && next !== "profile") next = "profile";
     this.subTab = next;
-    const tabs = [this.refs.tabGames, this.refs.tabOverview].filter(Boolean);
+    const tabs = [this.refs.tabGames, this.refs.tabOverview, this.refs.tabProfile].filter(Boolean);
     for (const tab of tabs) {
       const selected = tab.dataset.scoutTab === next;
       tab.classList.toggle("is-active", selected);
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
     }
-    if (this.refs.paneGames) {
-      this.refs.paneGames.hidden = next !== "games";
-      this.refs.paneGames.classList.toggle("is-active", next === "games");
-    }
-    if (this.refs.paneOverview) {
-      this.refs.paneOverview.hidden = next !== "overview";
-      this.refs.paneOverview.classList.toggle("is-active", next === "overview");
+    const panes = [
+      [this.refs.paneGames, "games"],
+      [this.refs.paneOverview, "overview"],
+      [this.refs.paneProfile, "profile"],
+    ];
+    for (const [pane, key] of panes) {
+      if (!pane) continue;
+      pane.hidden = next !== key;
+      pane.classList.toggle("is-active", next === key);
     }
     requestAnimationFrame(() => this.positionSubTabInk());
   }
@@ -674,21 +687,23 @@ export class ScoutPanel {
     if (this.refs.tabOverviewCount) {
       this.refs.tabOverviewCount.textContent = `${analyzedCount}/${this.games.length}`;
     }
+    if (this.refs.tabProfileCount) {
+      this.refs.tabProfileCount.textContent = String(this.players.length);
+    }
   }
 
   render() {
-    this.renderPlayersStrip();
     const hasMonitor = Boolean(this.monitor && this.monitor.player);
-    if (this.refs.empty) this.refs.empty.hidden = hasMonitor;
     if (this.refs.monitor) this.refs.monitor.hidden = !hasMonitor;
     if (this.refs.chip) {
       this.refs.chip.textContent = hasMonitor
         ? t("scout.chip_synced", { count: this.games.length })
         : t("scout.chip_idle");
     }
+    this.updateTabCounts();
+    this.renderPlayersStrip();
+    this.setSubTab(this.subTab);
     if (hasMonitor) {
-      this.updateTabCounts();
-      this.setSubTab(this.subTab);
       this.renderMonitor();
       this.renderGames();
       this.renderBatchControls(0, 0, 0);
@@ -696,61 +711,94 @@ export class ScoutPanel {
   }
 
   renderPlayersStrip() {
-    const strip = this.refs.playersStrip;
-    if (!strip) return;
-    strip.replaceChildren();
-    strip.hidden = this.players.length === 0;
+    const list = this.refs.profileList;
+    if (!list) return;
+    list.replaceChildren();
+    if (this.refs.profileEmpty) this.refs.profileEmpty.hidden = this.players.length > 0;
     for (const player of this.players) {
-      const btn = el("button", "scout-player-pill");
-      btn.type = "button";
-      btn.dataset.playerKey = player.player_key;
-      if (player.player_key === this.activePlayerKey) btn.classList.add("is-active");
-      btn.append(
-        el("span", `scout-pill-plat is-${player.platform}`, platformShort(player.platform)),
-        el("span", "scout-pill-name", player.username),
-        el("span", "scout-pill-count", `${player.analyzed_games || 0}/${player.total_games || 0}`),
-      );
-      strip.append(btn);
+      const isActive = player.player_key === this.activePlayerKey;
+      const row = el("div", `scout-profile-row${isActive ? " is-active" : ""}`);
+
+      const main = el("button", "scout-profile-main");
+      main.type = "button";
+      if (isActive) main.setAttribute("aria-current", "true");
+      const badge = el("span", "scout-profile-badge", platformShort(player.platform));
+      const copy = el("span", "scout-profile-copy");
+      const displayName = player.display_name || player.username || "—";
+      const name = el("span", "scout-profile-name", displayName);
+      const total = Number(player.total_games || 0);
+      const analyzed = Number(player.analyzed_games || 0);
+      const userPart =
+        player.username && player.username !== displayName ? `${player.username} · ` : "";
+      let meta = `${userPart}${total} ${t("scout.tab_games").toLowerCase()} · ${analyzed}/${total}`;
+      if (player.avg_accuracy != null) meta += ` · ${Number(player.avg_accuracy).toFixed(1)}%`;
+      const metaEl = el("span", "scout-profile-meta", meta);
+      copy.append(name, metaEl);
+      main.append(badge, copy);
+      main.addEventListener("click", async () => {
+        if (this.fetching || this.batchRunning) return;
+        await this.selectPlayer(player.player_key, { silent: true });
+        if (this.activePlayerKey === player.player_key) {
+          this.syncProfileForm(this.monitor?.player || player);
+          this.setSubTab("games");
+        }
+      });
+
+      const remove = el("button", "scout-profile-remove");
+      remove.type = "button";
+      remove.setAttribute("aria-label", t("scout.profile_remove", { user: player.username || player.display_name || "" }));
+      remove.title = t("scout.profile_remove", { user: player.username || "" });
+      remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>';
+      remove.addEventListener("click", (event) => {
+        event.stopPropagation();
+        this.removePlayer(player);
+      });
+
+      row.append(main);
+      if (isActive) row.append(el("span", "scout-profile-active", t("scout.profile_active")));
+      row.append(remove);
+      list.append(row);
+    }
+  }
+
+  async removePlayer(player) {
+    if (!player?.player_key || this.fetching || this.batchRunning) return;
+    const label = player.display_name || player.username || "";
+    const confirmed = await askConfirm(this.confirmDialog, {
+      eyebrow: t("nav.scout"),
+      title: t("scout.profile_remove_title"),
+      copy: t("scout.profile_remove_copy", { user: label }),
+      acceptLabel: t("scout.profile_remove_btn"),
+    });
+    if (!confirmed) return;
+    try {
+      const data = await call("delete_tracked_player", player.player_key);
+      this.players = Array.isArray(data?.players) ? data.players : this.players.filter((p) => p.player_key !== player.player_key);
+      if (this.activePlayerKey === player.player_key) {
+        this.activePlayerKey = null;
+        this.monitor = null;
+        this.games = [];
+        if (this.players.length > 0) {
+          await this.selectPlayer(this.players[0].player_key, { silent: true });
+          return;
+        }
+      }
+      this.render();
+      this.notify({ title: t("scout.profile_removed_toast"), description: label, kind: "info" });
+    } catch (error) {
+      this.notify({
+        title: t("scout.fetch_error"),
+        description: translateErrorMessage(errorMessage(error)),
+        kind: "error",
+      });
     }
   }
 
   renderMonitor() {
     const mon = this.monitor;
     if (!mon || !mon.player) return;
-    const p = mon.player;
     const s = mon.summary || {};
     const form = mon.form || {};
-
-    if (this.refs.avatar) this.refs.avatar.textContent = avatarInitials(p.username);
-    if (this.refs.playerTitle) {
-      this.refs.playerTitle.hidden = !p.title;
-      this.refs.playerTitle.textContent = p.title || "";
-    }
-    if (this.refs.playerName) this.refs.playerName.textContent = p.username || p.display_name || "—";
-    if (this.refs.playerPlatform) {
-      this.refs.playerPlatform.textContent = platformLabel(p.platform);
-      this.refs.playerPlatform.dataset.platform = p.platform;
-    }
-    if (this.refs.playerSynced) {
-      this.refs.playerSynced.textContent = p.last_synced_at
-        ? t("scout.synced_at", { date: formatDate(p.last_synced_at) })
-        : "";
-    }
-    if (this.refs.playerLink) {
-      this.refs.playerLink.href = p.profile_url || "#";
-      this.refs.playerLink.hidden = !p.profile_url;
-    }
-
-    if (this.refs.ratings) {
-      this.refs.ratings.replaceChildren();
-      for (const tc of ["rapid", "blitz", "bullet", "classical", "daily"]) {
-        const val = p.ratings?.[tc];
-        if (!val) continue;
-        this.refs.ratings.append(
-          el("span", "scout-rating-chip", `${timeClassLabel(tc)} ${val}`),
-        );
-      }
-    }
 
     if (this.refs.formBadge) {
       const status = form.status || "pending";
@@ -951,6 +999,7 @@ export class ScoutPanel {
   }
 
   renderGames() {
+    this.syncFetchMoreButton();
     const list = this.refs.gamesList;
     if (!list) return;
     list.replaceChildren();

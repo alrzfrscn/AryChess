@@ -1296,6 +1296,7 @@ async def _dispatch_stateless(
                 username: str,
                 limit: int = 20,
                 time_class: str | None = None,
+                offset: int = 0,
             ) -> dict[str, Any]:
                 return stateless_fetch_external_player(
                     sessions.store,
@@ -1304,6 +1305,7 @@ async def _dispatch_stateless(
                     username=username,
                     limit=limit,
                     time_class=time_class,
+                    offset=offset,
                 )
             return (
                 await anyio.to_thread.run_sync(lambda: _fetch_ext(*args, **kwargs)),

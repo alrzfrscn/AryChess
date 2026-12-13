@@ -72,6 +72,9 @@ export class TabController {
     const targetPanel = this.panels.find((panel) => panel.id === `panel-${name}`) || null;
     if (!tab && !targetPanel) return;
     this.active = name;
+    // Moves/Review tabs only belong to a game view; workspace panels
+    // (scout/import/history) have no tab button, so hide the tablist there.
+    this.tablist.hidden = !tab;
 
     for (const item of this.tabs) {
       const selected = item === tab;

@@ -224,6 +224,47 @@ def test_fetch_chesscom_and_lichess_normalization() -> None:
     assert li["games"][0]["opening_eco"] == "C50"
 
 
+def _mock_lichess_two_games_http(url: str, headers: dict[str, str]) -> tuple[int, str]:
+    if url.endswith("/api/user/DrNykterstein"):
+        return _mock_lichess_http(url, headers)
+    if "/api/games/user/DrNykterstein" in url:
+        base = {
+            "rated": True,
+            "variant": "standard",
+            "speed": "blitz",
+            "status": "resign",
+            "winner": "white",
+            "clock": {"initial": 180, "increment": 0},
+            "players": {
+                "white": {"user": {"name": "DrNykterstein"}, "rating": 3120},
+                "black": {"user": {"name": "Challenger"}, "rating": 2950},
+            },
+            "opening": {"eco": "C50", "name": "Italian Game"},
+            "pgn": _SAMPLE_PGN_1,
+        }
+        newer = {**base, "id": "liGame01", "createdAt": 1796800000000, "lastMoveAt": 1796800500000}
+        older = {**base, "id": "liGame02", "createdAt": 1796700000000, "lastMoveAt": 1796700500000}
+        return 200, json.dumps(newer) + "\n" + json.dumps(older) + "\n"
+    return 404, "{}"
+
+
+def test_fetch_offset_pagination() -> None:
+    first = fetch_external_player("chesscom", "TestHero", limit=1, offset=0, http_get=_mock_chesscom_http)
+    assert [g["external_id"] for g in first["games"]] == ["999001"]
+    second = fetch_external_player("chesscom", "TestHero", limit=1, offset=1, http_get=_mock_chesscom_http)
+    assert [g["external_id"] for g in second["games"]] == ["999002"]
+    assert fetch_external_player("chesscom", "TestHero", limit=1, offset=2, http_get=_mock_chesscom_http)["games"] == []
+
+    li_first = fetch_external_player("lichess", "DrNykterstein", limit=1, offset=0, http_get=_mock_lichess_two_games_http)
+    assert [g["external_id"] for g in li_first["games"]] == ["liGame01"]
+    li_second = fetch_external_player("lichess", "DrNykterstein", limit=1, offset=1, http_get=_mock_lichess_two_games_http)
+    assert [g["external_id"] for g in li_second["games"]] == ["liGame02"]
+    assert fetch_external_player("lichess", "DrNykterstein", limit=1, offset=2, http_get=_mock_lichess_two_games_http)["games"] == []
+
+    with pytest.raises(InvalidInputError):
+        fetch_external_player("chesscom", "TestHero", offset=-1, http_get=_mock_chesscom_http)
+
+
 def test_fetch_external_errors() -> None:
     with pytest.raises(PlayerNotFoundError):
         fetch_external_player("chesscom", "missing", http_get=lambda u, h: (404, "{}"))

@@ -598,31 +598,6 @@ body.is-ready .app-shell {
   white-space: nowrap;
 }
 
-.nav-tail {
-  display: flex;
-  align-items: center;
-}
-
-.nav-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 2px 6px;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 5px;
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.nav-badge-live {
-  border-color: rgba(95, 215, 164, 0.2);
-  background: rgba(95, 215, 164, 0.08);
-  color: var(--jade);
-}
-
 .kbd {
   display: inline-grid;
   place-items: center;
@@ -5701,13 +5676,6 @@ body.eval-hidden .eval-rail {
    History / archive dashboard (Phase 6)
    -------------------------------------------------------------------------- */
 
-.nav-badge-count {
-  border-color: rgba(95, 215, 164, 0.18);
-  background: rgba(95, 215, 164, 0.07);
-  color: var(--jade);
-  font-family: var(--font-mono);
-}
-
 .history-kpis {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6072,6 +6040,22 @@ body.eval-hidden .eval-rail {
   white-space: nowrap;
 }
 
+.scout-quick-fetch {
+  flex: none;
+  margin-bottom: 9px;
+}
+
+.scout-fetch-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 32px;
+  margin-top: 8px;
+  white-space: nowrap;
+}
+
 .scout-subtabs {
   position: relative;
   display: flex;
@@ -6110,63 +6094,119 @@ body.eval-hidden .eval-rail {
   flex-direction: column;
 }
 
-.scout-players-strip {
+.scout-profile-head {
+  margin: 2px 0 8px;
+}
+
+.scout-profile-list {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-direction: column;
+  gap: 6px;
   margin-bottom: 10px;
 }
 
-.scout-player-pill {
-  display: inline-flex;
+.scout-profile-list:empty {
+  display: none;
+}
+
+.scout-profile-row {
+  display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 9px;
+  padding: 6px 8px;
   border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.13);
+}
+
+.scout-profile-active {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid rgba(95, 215, 164, 0.45);
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.16);
-  color: var(--text-soft);
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
-}
-
-.scout-player-pill:hover {
-  border-color: var(--line-strong);
-  color: var(--text);
-}
-
-.scout-player-pill.is-active {
-  border-color: rgba(95, 215, 164, 0.45);
-  background: rgba(95, 215, 164, 0.12);
-  color: var(--text);
-}
-
-.scout-pill-plat {
-  padding: 1px 5px;
-  border-radius: 4px;
+  color: var(--jade);
   font-family: var(--font-mono);
   font-size: 9px;
-  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
-.scout-pill-plat.is-chesscom {
-  background: rgba(95, 215, 164, 0.16);
-  color: var(--jade-bright);
+.scout-profile-row.is-active {
+  border-color: rgba(95, 215, 164, 0.45);
+  background: rgba(95, 215, 164, 0.08);
 }
 
-.scout-pill-plat.is-lichess {
-  background: rgba(216, 178, 110, 0.16);
-  color: var(--brass-bright);
+.scout-profile-main {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 3px 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
 }
 
-.scout-pill-count {
-  color: var(--faint);
+.scout-profile-badge {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   font-family: var(--font-mono);
   font-size: 10px;
+  font-weight: 700;
+  color: var(--jade);
 }
 
-.scout-profile-card,
+.scout-profile-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.scout-profile-name {
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scout-profile-meta {
+  overflow: hidden;
+  font-size: 10.5px;
+  color: var(--faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scout-profile-remove {
+  display: grid;
+  flex: none;
+  align-self: center;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.scout-profile-remove:hover {
+  color: #f89898;
+  background: rgba(244, 114, 114, 0.1);
+}
+
 .scout-form-card,
 .scout-batch-card {
   display: flex;
@@ -6179,80 +6219,6 @@ body.eval-hidden .eval-rail {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.022), transparent 60%),
     rgba(0, 0, 0, 0.13);
-}
-
-.scout-profile-top {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.scout-avatar {
-  flex: 0 0 auto;
-}
-
-.scout-profile-copy {
-  min-width: 0;
-  flex: 1;
-}
-
-.scout-profile-name-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.scout-profile-name {
-  font-size: 13.5px;
-  color: var(--text);
-}
-
-.scout-platform-badge {
-  padding: 1px 6px;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  text-transform: uppercase;
-  color: var(--jade);
-}
-
-.scout-platform-badge[data-platform="lichess"] {
-  color: var(--brass-bright);
-}
-
-.scout-profile-meta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 2px;
-  color: var(--faint);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-
-.scout-ratings {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-}
-
-.scout-rating-chip {
-  padding: 2px 7px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-soft);
-  font-family: var(--font-mono);
-  font-size: 10px;
-}
-
-.scout-profile-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
 }
 
 .scout-form-head {
@@ -6540,7 +6506,6 @@ body.eval-hidden .eval-rail {
 
 :root[lang="fa"] .scout-form-badge,
 :root[lang="fa"] .scout-streak-chip,
-:root[lang="fa"] .scout-platform-badge,
 :root[lang="fa"] .scout-subtab,
 :root[lang="fa"] .scout-batch-scope-label {
   font-family: var(--font-fa);
@@ -6757,7 +6722,6 @@ body.eval-hidden .eval-rail {
 
   .brand-copy,
   .nav-copy,
-  .nav-tail,
   .nav-eyebrow,
   .sidebar-new-game-btn span,
   .settings-btn-left span,
@@ -6944,7 +6908,6 @@ body.eval-hidden .eval-rail {
 
   .nav-eyebrow,
   .nav-sub,
-  .nav-tail,
   .sidebar-session {
     display: none !important;
   }
