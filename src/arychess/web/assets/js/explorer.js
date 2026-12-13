@@ -9,11 +9,15 @@ import { app, canHumanMove, START_FEN } from "./state.js";
 import { el } from "./ui.js";
 
 export class OpeningExplorer {
-  constructor({ onPlay, onStudyLine, onHoverArrow, onClearArrow } = {}) {
+  constructor({ onPlay, onStudyLine, onHoverArrow, onClearArrow, standalone = false, ids = {} } = {}) {
     this.onPlay = onPlay || (() => {});
     this.onStudyLine = onStudyLine || (() => {});
     this.onHoverArrow = onHoverArrow || (() => {});
     this.onClearArrow = onClearArrow || (() => {});
+    // Standalone (Training) instances keep their own UCI line from the
+    // start position instead of following the viewed game ply.
+    this.standalone = Boolean(standalone);
+    this.line = [];
 
     this.game = null;
     this.key = "";
@@ -21,19 +25,23 @@ export class OpeningExplorer {
     this.data = null;
     this.searchToken = 0;
 
+    const id = (key, fallback) => document.getElementById(ids[key] || fallback);
     this.refs = {
-      card: document.getElementById("opening-card"),
-      toggle: document.getElementById("opening-toggle"),
-      toggleSub: document.getElementById("opening-toggle-sub"),
-      body: document.getElementById("opening-body"),
-      eco: document.getElementById("opening-eco"),
-      name: document.getElementById("opening-name"),
-      variation: document.getElementById("opening-variation"),
-      continuations: document.getElementById("opening-continuations"),
-      empty: document.getElementById("opening-empty"),
-      form: document.getElementById("opening-search-form"),
-      input: document.getElementById("opening-search-input"),
-      results: document.getElementById("opening-results"),
+      card: id("card", "opening-card"),
+      toggle: id("toggle", "opening-toggle"),
+      toggleSub: id("toggleSub", "opening-toggle-sub"),
+      body: id("body", "opening-body"),
+      eco: id("eco", "opening-eco"),
+      name: id("name", "opening-name"),
+      variation: id("variation", "opening-variation"),
+      continuations: id("continuations", "opening-continuations"),
+      empty: id("empty", "opening-empty"),
+      form: id("form", "opening-search-form"),
+      input: id("input", "opening-search-input"),
+      results: id("results", "opening-results"),
+      reset: ids.reset ? document.getElementById(ids.reset) : null,
+      back: ids.back ? document.getElementById(ids.back) : null,
+      lineText: ids.lineText ? document.getElementById(ids.lineText) : null,
     };
 
     this.wire();
@@ -79,7 +87,27 @@ export class OpeningExplorer {
       const button = event.target.closest("[data-line]");
       if (!button) return;
       this.study(button.dataset.line.split(" ").filter(Boolean), button.dataset.label);
+      if (this.standalone) this.refresh();
     });
+    this.refs.reset?.addEventListener("click", () => this.resetLine());
+    this.refs.back?.addEventListener("click", () => this.backLine());
+  }
+
+  resetLine() {
+    if (!this.standalone) return;
+    this.line = [];
+    if (this.refs.results) {
+      this.refs.results.hidden = true;
+      this.refs.results.replaceChildren();
+    }
+    this.refresh();
+  }
+
+  backLine() {
+    if (!this.standalone || !this.line.length) return;
+    this.line = this.line.slice(0, -1);
+    this.study(this.line);
+    this.refresh();
   }
 
   clearArrow() {
@@ -88,6 +116,7 @@ export class OpeningExplorer {
 
   setGame(game) {
     this.game = game;
+    if (this.standalone) return;
     const key = game ? `${game.game_id}:${game.ply}` : "";
     if (key === this.key) return;
     this.key = key;
@@ -102,7 +131,33 @@ export class OpeningExplorer {
     const token = ++this.token;
     try {
       let data;
-      if (this.usesStatelessGet()) {
+      if (this.standalone) {
+        const moves = this.prefix().join(" ");
+        if (bridgeMode() === "http") {
+          const params = new URLSearchParams();
+          if (moves) params.set("moves", moves);
+          const query = params.toString();
+          try {
+            data = await getJson(query ? `/api/openings/explore?${query}` : "/api/openings/explore");
+          } catch (error) {
+            if (error && error.status === 404) {
+              try {
+                data = await call("get_opening_explorer", moves, null);
+              } catch {
+                data = await call("get_opening_explorer");
+              }
+            } else {
+              throw error;
+            }
+          }
+        } else {
+          try {
+            data = await call("get_opening_explorer", moves, null);
+          } catch {
+            data = await call("get_opening_explorer");
+          }
+        }
+      } else if (this.usesStatelessGet()) {
         const params = new URLSearchParams();
         const moves = this.prefix().join(" ");
         if (moves) params.set("moves", moves);
@@ -130,11 +185,18 @@ export class OpeningExplorer {
 
   /** Moves seen up to the viewed ply; the prefix a continuation extends. */
   prefix() {
+    if (this.standalone) return [...this.line];
     const moves = this.game?.moves || [];
     return moves.slice(0, this.game?.ply ?? 0).map((move) => move.uci);
   }
 
   choose(item) {
+    if (this.standalone) {
+      this.line = this.prefix().concat(item.uci);
+      this.study(this.line, item.full_name);
+      this.refresh();
+      return;
+    }
     const game = this.game;
     const live = Boolean(game && game.is_viewing_live && canHumanMove(game));
     if (live) {
@@ -146,6 +208,7 @@ export class OpeningExplorer {
 
   /** Load a UCI line on the table as a study game. */
   study(uciLine, label = "") {
+    if (this.standalone) this.line = [...uciLine];
     const pgn = this.buildPgn(uciLine);
     if (!pgn) return;
     this.onStudyLine(pgn, label);
@@ -153,7 +216,7 @@ export class OpeningExplorer {
 
   buildPgn(uciLine) {
     try {
-      const startFen = this.game?.start_fen || START_FEN;
+      const startFen = this.standalone ? START_FEN : this.game?.start_fen || START_FEN;
       const chess = new Chess(startFen);
       if (startFen !== START_FEN) {
         chess.setHeader("SetUp", "1");
@@ -171,6 +234,28 @@ export class OpeningExplorer {
       return chess.pgn();
     } catch {
       return null;
+    }
+  }
+
+  sanLine() {
+    try {
+      const chess = new Chess(START_FEN);
+      const sans = [];
+      for (const uci of this.line) {
+        const text = String(uci);
+        const move = chess.move({
+          from: text.slice(0, 2),
+          to: text.slice(2, 4),
+          promotion: text.slice(4, 5) || undefined,
+        });
+        if (!move) return this.line.join(" ");
+        sans.push(move.san);
+      }
+      return sans
+        .map((san, index) => (index % 2 === 0 ? `${index / 2 + 1}. ${san}` : san))
+        .join(" ");
+    } catch {
+      return this.line.join(" ");
     }
   }
 
@@ -225,6 +310,15 @@ export class OpeningExplorer {
     if (this.refs.toggleSub) {
       this.refs.toggleSub.textContent = current.eco ? `${current.eco} · ${name}` : name;
     }
+    if (this.refs.lineText) {
+      this.refs.lineText.textContent = this.standalone
+        ? this.line.length
+          ? this.sanLine()
+          : t("training.line_empty")
+        : "";
+    }
+    if (this.refs.back) this.refs.back.disabled = !this.line.length;
+    if (this.refs.reset) this.refs.reset.disabled = !this.line.length;
 
     const continuations = Array.isArray(data.continuations) ? data.continuations : [];
     const container = this.refs.continuations;

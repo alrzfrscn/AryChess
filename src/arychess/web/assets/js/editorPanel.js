@@ -1,8 +1,9 @@
-/** Board editor and endgame drill picker for the Import workspace. */
+/** Board editor (dedicated workspace panel) and endgame drill picker (Training). */
 
 import { Chess, validateFen } from "../vendor/chess.js/chess.js";
 import { t, translateColor, translateDrill } from "./i18n.js";
 import { START_FEN } from "./state.js";
+import { copyText, toast } from "./ui.js";
 
 const KINGS_FEN = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
 const WHITE = [
@@ -84,6 +85,7 @@ export class EditorPanel {
     this.drillList = document.getElementById("drill-list");
     this.launchStockfish = document.getElementById("btn-editor-stockfish");
     this.launchPassPlay = document.getElementById("btn-editor-passplay");
+    this.copyFen = document.getElementById("btn-editor-copy-fen");
 
     this.loadFen(START_FEN);
     this.buildPalette();
@@ -158,6 +160,26 @@ export class EditorPanel {
 
     this.launchStockfish?.addEventListener("click", () => this.launch("stockfish"));
     this.launchPassPlay?.addEventListener("click", () => this.launch("pass_play"));
+
+    this.fenInput?.addEventListener("change", () => {
+      const value = (this.fenInput.value || "").trim();
+      if (!value || value === this.fen()) return;
+      if (!validateFen(value).ok) {
+        this.sync();
+        return;
+      }
+      this.loadFen(value);
+      this.afterEdit();
+    });
+
+    this.copyFen?.addEventListener("click", async () => {
+      const copied = await copyText(this.fen());
+      toast({
+        title: copied ? t("editor.fen_copied_title") : t("import.copy_unavailable"),
+        description: copied ? "" : t("import.manual_copy"),
+        kind: copied ? "success" : "warning",
+      });
+    });
   }
 
   /* --------------------------------------------------------------------

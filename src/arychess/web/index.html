@@ -253,6 +253,20 @@
                 <span class="nav-sub" data-i18n="import.tab_text">Text import</span>
               </span>
             </button>
+            <button type="button" class="nav-item" data-open-tab="training">
+              <span class="nav-icon"><svg class="icon"><use href="#i-target" /></svg></span>
+              <span class="nav-copy">
+                <span class="nav-label" data-i18n="nav.training">Training</span>
+                <span class="nav-sub" data-i18n="nav.training_sub">Endgames &amp; openings</span>
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-open-tab="editor">
+              <span class="nav-icon"><svg class="icon"><use href="#i-scan" /></svg></span>
+              <span class="nav-copy">
+                <span class="nav-label" data-i18n="nav.editor">Board Editor</span>
+                <span class="nav-sub" data-i18n="nav.editor_sub">Set up a position</span>
+              </span>
+            </button>
             <button type="button" class="nav-item" data-open-tab="history">
               <span class="nav-icon"><svg class="icon"><use href="#i-archive" /></svg></span>
               <span class="nav-copy">
@@ -987,23 +1001,125 @@
               </button>
             </div>
 
-            <div class="section-rule"><span data-i18n="import.tab_editor">Board editor</span></div>
-            <section class="editor-card" id="editor-card" aria-label="Board editor">
+          </section>
+
+          <section
+            class="tab-panel"
+            id="panel-training"
+            role="tabpanel"
+            aria-labelledby="training-panel-title"
+            tabindex="0"
+            hidden
+          >
+            <div class="panel-back-bar">
+              <button type="button" class="panel-back-btn" data-open-tab="moves">
+                <svg class="icon"><use href="#i-arrow-left" /></svg>
+                <span data-i18n="nav.back_to_game">← Back to Game</span>
+              </button>
+            </div>
+            <div class="panel-head">
+              <div>
+                <p class="eyebrow" data-i18n="training.eyebrow">Training</p>
+                <h2 id="training-panel-title" data-i18n="training.title">Training</h2>
+              </div>
+              <span class="panel-chip panel-chip-warm">ECO</span>
+            </div>
+            <p class="training-copy" data-i18n="training.copy">
+              Explore book openings move by move, or practise classic endgames against Stockfish.
+            </p>
+
+            <div class="segmented" role="group" aria-label="Training sections">
+              <button type="button" class="segmented-btn is-active" data-training-tab="openings" aria-pressed="true">
+                <span data-i18n="training.tab_openings">Openings</span>
+              </button>
+              <button type="button" class="segmented-btn" data-training-tab="endgame" aria-pressed="false">
+                <span data-i18n="training.tab_endgame">Endgames</span>
+              </button>
+            </div>
+
+            <div id="training-pane-openings">
+              <p class="training-copy" data-i18n="training.openings_copy">
+                Browse the book from the start position. Every pick loads on the board so you can keep exploring.
+              </p>
+              <div class="training-line-bar">
+                <p class="training-line" id="training-line-text"></p>
+                <div class="training-line-actions">
+                  <button type="button" class="btn btn-quiet btn-compact" id="training-opening-back" disabled>
+                    <svg class="icon"><use href="#i-arrow-left" /></svg>
+                    <span data-i18n="training.back_line">Back one move</span>
+                  </button>
+                  <button type="button" class="btn btn-quiet btn-compact" id="training-opening-reset" disabled>
+                    <svg class="icon"><use href="#i-reset" /></svg>
+                    <span data-i18n="training.reset_line">Reset line</span>
+                  </button>
+                </div>
+              </div>
+
+              <section class="opening-card" id="training-opening-card" aria-label="Opening explorer training">
+                <div class="opening-body" id="training-opening-body">
+                  <div class="opening-current">
+                    <span class="opening-eco" id="training-opening-eco">—</span>
+                    <div class="opening-current-copy">
+                      <strong id="training-opening-name" data-i18n="status.initial_position">Starting position</strong>
+                      <span id="training-opening-variation" data-i18n="moves.empty_copy">Make a move on the board or load a game from Import.</span>
+                    </div>
+                  </div>
+
+                  <div class="opening-continuations" id="training-opening-continuations"></div>
+                  <p class="opening-empty" id="training-opening-empty" hidden data-i18n="moves.explorer_no_book">No book continuations from this position.</p>
+
+                  <form class="opening-search" id="training-opening-search-form">
+                    <label class="opening-search-field">
+                      <svg class="icon"><use href="#i-search" /></svg>
+                      <input
+                        type="search"
+                        id="training-opening-search-input"
+                        data-i18n-placeholder="moves.explorer_search_ph"
+                        placeholder="Search opening name or ECO…"
+                        autocomplete="off"
+                        aria-label="Search openings"
+                      />
+                    </label>
+                    <button type="submit" class="btn btn-quiet btn-compact" id="btn-training-opening-search" data-i18n="moves.explorer_search_btn">Search</button>
+                  </form>
+                  <div class="opening-results" id="training-opening-results" hidden></div>
+                </div>
+              </section>
+            </div>
+
+            <div id="training-pane-endgame" hidden>
+            <div class="section-rule"><span data-i18n="import.tab_drills">Endgame drills</span></div>
+            <div class="drill-list" id="drill-list"></div>
+            </div>
+          </section>
+
+          <section
+            class="tab-panel"
+            id="panel-editor"
+            role="tabpanel"
+            aria-labelledby="editor-panel-title"
+            tabindex="0"
+            hidden
+          >
+            <div class="panel-back-bar">
+              <button type="button" class="panel-back-btn" data-open-tab="moves">
+                <svg class="icon"><use href="#i-arrow-left" /></svg>
+                <span data-i18n="nav.back_to_game">← Back to Game</span>
+              </button>
+            </div>
+            <div class="panel-head">
+              <div>
+                <p class="eyebrow" data-i18n="nav.section_workspace">Workspace</p>
+                <h2 id="editor-panel-title" data-i18n="nav.editor">Board Editor</h2>
+              </div>
+              <span class="panel-chip">FEN</span>
+            </div>
+
+<section class="editor-card" id="editor-card" aria-label="Board editor">
               <p class="editor-lede" data-i18n="editor.copy">
                 Place pieces freely, clear or reset to start, then apply the setup to play or analyze.
               </p>
-              <button
-                type="button"
-                class="btn btn-quiet btn-compact editor-toggle"
-                id="btn-editor-toggle"
-                aria-pressed="false"
-                aria-controls="editor-body"
-              >
-                <svg class="icon"><use href="#i-scan" /></svg>
-                <span id="btn-editor-toggle-label" data-i18n="import.tab_editor">Board editor</span>
-              </button>
-
-              <div class="editor-body" id="editor-body" hidden>
+              <div class="editor-body" id="editor-body">
                 <div class="editor-palette" id="editor-palette" role="group" aria-label="Piece palette"></div>
                 <div class="editor-tools" role="group" aria-label="Editor tools">
                   <button type="button" class="editor-tool" data-tool="move" aria-pressed="true" title="Click a piece, then a square">
@@ -1038,10 +1154,19 @@
                   <label class="editor-check"><input type="checkbox" data-castle="q" checked /> O-O-O (B)</label>
                 </div>
 
-                <label class="editor-fen-wrap" for="editor-fen">
-                  <span class="field-label">FEN</span>
-                  <input id="editor-fen" class="input editor-fen" readonly spellcheck="false" />
-                </label>
+                <div class="editor-fen-wrap">
+                  <label class="field-label" for="editor-fen">
+                    <span>FEN</span>
+                    <span class="field-hint" data-i18n="editor.fen_hint">Paste a FEN and press Enter to load it.</span>
+                  </label>
+                  <div class="editor-fen-row">
+                    <input id="editor-fen" class="input editor-fen" spellcheck="false" autocomplete="off" />
+                    <button type="button" class="btn btn-quiet btn-compact" id="btn-editor-copy-fen">
+                      <svg class="icon"><use href="#i-copy" /></svg>
+                      <span data-i18n="editor.copy_fen">Copy FEN</span>
+                    </button>
+                  </div>
+                </div>
 
                 <p class="editor-status is-legal" id="editor-status">
                   <svg class="icon" id="editor-status-icon"><use href="#i-check-circle" /></svg>
@@ -1060,9 +1185,6 @@
                 </div>
               </div>
             </section>
-
-            <div class="section-rule"><span data-i18n="import.tab_drills">Endgame drills</span></div>
-            <div class="drill-list" id="drill-list"></div>
           </section>
 
           <section
@@ -1778,6 +1900,8 @@
               <div class="shortcut-row"><span data-i18n="settings.sc_arrow">Best-move arrow</span><span><kbd class="kbd kbd-tiny">A</kbd></span></div>
               <div class="shortcut-row"><span data-i18n="settings.sc_sound">Mute / unmute sound</span><span><kbd class="kbd kbd-tiny">M</kbd></span></div>
               <div class="shortcut-row"><span data-i18n="settings.sc_import">Import PGN / FEN</span><span><kbd class="kbd kbd-tiny">I</kbd></span></div>
+              <div class="shortcut-row"><span data-i18n="settings.sc_training">Training</span><span><kbd class="kbd kbd-tiny">T</kbd></span></div>
+              <div class="shortcut-row"><span data-i18n="settings.sc_editor">Board editor</span><span><kbd class="kbd kbd-tiny">B</kbd></span></div>
               <div class="shortcut-row"><span data-i18n="settings.sc_history">History archive</span><span><kbd class="kbd kbd-tiny">H</kbd></span></div>
               <div class="shortcut-row"><span data-i18n="settings.sc_moments">Next / Prev key moment</span><span><kbd class="kbd kbd-tiny">K</kbd><kbd class="kbd kbd-tiny">Space</kbd></span></div>
               <div class="shortcut-row"><span data-i18n="settings.sc_retry">Retry mistake</span><span><kbd class="kbd kbd-tiny">R</kbd></span></div>

@@ -7497,3 +7497,46 @@ body.eval-hidden .eval-rail {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Training panel + editor FEN row */
+.training-copy {
+  margin: 0 0 12px;
+  color: var(--faint);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.training-line-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.training-line {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.training-line-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.editor-fen-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.editor-fen-row .editor-fen {
+  flex: 1;
+  min-width: 0;
+}

@@ -120,6 +120,7 @@ let reviewPanel = null;
 let historyPanel = null;
 let scoutPanel = null;
 let explorer = null;
+let trainingExplorer = null;
 let editorPanel = null;
 let tabs = null;
 let booting = false;
@@ -260,6 +261,7 @@ function applyLanguage(lang) {
   historyPanel?.render?.();
   scoutPanel?.refreshLocale?.();
   explorer?.render?.();
+  trainingExplorer?.render?.();
   if (app.game) renderAll();
   requestAnimationFrame(() => tabs?.positionInk?.());
 }
@@ -317,7 +319,7 @@ function renderAll() {
   app.preview = preview;
   const sandbox =
     reviewPanel?.boardState?.() ||
-    (app.activeTab === "import" ? editorPanel?.boardState?.() : null) ||
+    (app.activeTab === "editor" ? editorPanel?.boardState?.() : null) ||
     null;
   const interactive =
     !app.busy &&
@@ -1000,7 +1002,7 @@ async function navigateBy(delta) {
 }
 
 /** Load a UCI book line (built by the explorer) as a study game. */
-async function studyOpeningLine(pgn, label = "") {
+async function studyOpeningLine(pgn, label = "", { stay = false } = {}) {
   if (!pgn || app.busy) return;
   const state = await withBusy(() => call("load_pgn", pgn), {
     successTitle: "Opening on the table",
@@ -1008,7 +1010,7 @@ async function studyOpeningLine(pgn, label = "") {
   });
   if (state) {
     clearUrlParams("game", "room");
-    tabs.setActive("moves");
+    tabs.setActive(stay ? "training" : "moves");
   }
 }
 
@@ -1990,11 +1992,13 @@ function wireShell() {
     ink: $("tab-ink"),
     onChange: (name) => {
       app.activeTab = name;
-      if (editorPanel?.isActive()) renderAll();
+      if (name === "editor") editorPanel?.setActive(true);
+      else if (editorPanel?.isActive()) editorPanel.deactivate();
       if (name !== "review") reviewPanel?.exitRetry();
       if (name === "import") panel?.refreshExport();
       if (name === "history") historyPanel?.refresh();
       if (name === "scout") scoutPanel?.refresh({ silent: true });
+      if (name === "training") trainingExplorer?.refresh();
       renderReviewCta(app.game);
     },
   });
@@ -2024,7 +2028,7 @@ function wireShell() {
   });
 
   refs.board.addEventListener("click", (event) => {
-    if (!editorPanel?.isActive() || app.activeTab !== "import") return;
+    if (!editorPanel?.isActive() || app.activeTab !== "editor") return;
     const square = board?.squareAt(event.clientX, event.clientY);
     if (square) editorPanel.handleSquare(square);
   });
@@ -2035,6 +2039,44 @@ function wireShell() {
     onHoverArrow: (arrow) => board?.setArrows([{ ...arrow, brush: "alternative" }]),
     onClearArrow: () => syncArrows(),
   });
+
+  trainingExplorer = new OpeningExplorer({
+    standalone: true,
+    ids: {
+      card: "training-opening-card",
+      body: "training-opening-body",
+      eco: "training-opening-eco",
+      name: "training-opening-name",
+      variation: "training-opening-variation",
+      continuations: "training-opening-continuations",
+      empty: "training-opening-empty",
+      form: "training-opening-search-form",
+      input: "training-opening-search-input",
+      results: "training-opening-results",
+      reset: "training-opening-reset",
+      back: "training-opening-back",
+      lineText: "training-line-text",
+    },
+    onStudyLine: (pgn, label) => studyOpeningLine(pgn, label, { stay: true }),
+    onHoverArrow: (arrow) => board?.setArrows([{ ...arrow, brush: "alternative" }]),
+    onClearArrow: () => syncArrows(),
+  });
+
+  for (const button of document.querySelectorAll("[data-training-tab]")) {
+    button.addEventListener("click", () => {
+      const pane = button.dataset.trainingTab;
+      for (const item of document.querySelectorAll("[data-training-tab]")) {
+        const selected = item === button;
+        item.classList.toggle("is-active", selected);
+        item.setAttribute("aria-pressed", String(selected));
+      }
+      const openingsPane = document.getElementById("training-pane-openings");
+      const endgamePane = document.getElementById("training-pane-endgame");
+      if (openingsPane) openingsPane.hidden = pane !== "openings";
+      if (endgamePane) endgamePane.hidden = pane !== "endgame";
+      if (pane === "openings") trainingExplorer?.refresh();
+    });
+  }
 
   reviewPanel = new ReviewPanel({
     wasm: clientEngine(),
@@ -2269,6 +2311,7 @@ function wireShell() {
     getHistoryPanel: () => historyPanel,
     getScoutPanel: () => scoutPanel,
     getOpeningExplorer: () => explorer,
+    getTrainingExplorer: () => trainingExplorer,
     getOpeningData: () => explorer?.data || null,
     getEditorPanel: () => editorPanel,
     getDrills: () => editorPanel?.drills || [],
@@ -2331,7 +2374,7 @@ function onKeyboard(event) {
     return;
   }
 
-  if (event.key === "Escape" && (app.activeTab === "import" || app.activeTab === "history" || app.activeTab === "scout")) {
+  if (event.key === "Escape" && (app.activeTab === "import" || app.activeTab === "history" || app.activeTab === "scout" || app.activeTab === "training" || app.activeTab === "editor")) {
     event.preventDefault();
     tabs.setActive("moves");
     return;
@@ -2355,6 +2398,18 @@ function onKeyboard(event) {
   if (event.key === "h" || event.key === "H") {
     event.preventDefault();
     tabs.setActive("history");
+    return;
+  }
+
+  if (event.key === "t" || event.key === "T") {
+    event.preventDefault();
+    tabs.setActive("training");
+    return;
+  }
+
+  if (event.key === "b" || event.key === "B") {
+    event.preventDefault();
+    tabs.setActive("editor");
     return;
   }
 
