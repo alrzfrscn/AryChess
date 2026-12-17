@@ -6,7 +6,6 @@ import { bridgeMode, call, errorMessage, shareGameUrl } from "./api.js";
 import { t, translateClassification, translateCoachExplanation, translateColor, translateErrorMessage, translatePhase } from "./i18n.js";
 import { Chess } from "../vendor/chess.js/chess.js";
 import { sound } from "./sound.js";
-import { playerAvatarText } from "./state.js";
 import { copyText, el, svgEl, toast } from "./ui.js";
 
 const PRESET_DEPTH = { fast: 10, standard: 14, deep: 16 };
@@ -1277,29 +1276,23 @@ export class ReviewPanel {
         (color === "white" ? "White" : "Black");
       const displayName =
         rawName === "White" || rawName === "Black" ? translateColor(color) : rawName;
-      const isEngine = Boolean(gamePlayers[color]?.is_engine);
       const accuracy = player.accuracy === null || player.accuracy === undefined ? "—" : percent(player.accuracy);
 
       const card = el("article", `review-player review-player-${color}`);
       if (leader === color) card.classList.add("is-leader");
 
       const head = el("div", "review-player-head");
-      const avatar = el("span", "review-avatar", playerAvatarText(rawName, color, isEngine));
       const identity = el("div", "review-player-id");
       identity.append(
         el("strong", null, displayName),
-        el(
-          "span",
-          null,
-          `${translateColor(color)} · ${player.moves || 0} ${t("review.moves_word")}`,
-        ),
+        el("span", null, `${player.moves || 0} ${t("review.moves_word")}`),
       );
       const elo = el(
         "span",
         "review-elo",
         player.estimated_elo?.elo ? `≈ ${player.estimated_elo.elo}` : "—",
       );
-      head.append(avatar, identity, elo);
+      head.append(identity, elo);
 
       const accuracyRow = el("div", "review-accuracy-row");
       accuracyRow.append(
@@ -1479,8 +1472,8 @@ export class ReviewPanel {
     write("OPENING", 1120, 157, 10, 600, "#5e6b77", "right", mono);
 
     const boxes = [
-      { x: 60, color: "white", label: "WHITE" },
-      { x: 622, color: "black", label: "BLACK" },
+      { x: 60, color: "white" },
+      { x: 622, color: "black" },
     ];
     for (const box of boxes) {
       const side = summary[box.color] || {};
@@ -1488,28 +1481,8 @@ export class ReviewPanel {
         cardPlayers[box.color] ||
         gamePlayers[box.color]?.name ||
         (box.color === "white" ? "White" : "Black");
-      const isEngine = Boolean(gamePlayers[box.color]?.is_engine);
       round(box.x, 196, 518, 200, 14, "rgba(255, 255, 255, 0.025)", "rgba(255, 255, 255, 0.07)");
-      round(
-        box.x + 24,
-        220,
-        42,
-        42,
-        12,
-        box.color === "white" ? "#e8edf1" : "#141b22",
-        "rgba(255, 255, 255, 0.14)",
-      );
-      write(
-        playerAvatarText(name, box.color, isEngine),
-        box.x + 45,
-        247,
-        16,
-        700,
-        box.color === "white" ? "#0a0f13" : "#e8edf1",
-        "center",
-      );
-      write(name, box.x + 80, 240, 19, 600, "#e8edf1");
-      write(box.label, box.x + 80, 262, 11, 600, "#5e6b77", "left", mono);
+      write(name, box.x + 24, 236, 19, 600, "#e8edf1");
       write("ACCURACY", box.x + 24, 306, 11, 600, "#8d99a5", "left", mono);
       write(percent(side.accuracy), box.x + 24, 358, 40, 700, "#e8edf1");
       const elo = side.estimated_elo?.elo;

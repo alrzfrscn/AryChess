@@ -131,13 +131,15 @@ test("subscribeRoom dispatches room_update, replies to ping, backs off, and stop
   assert.equal(ws1.url, "ws://example.test/ws/room/k7m2pqrs");
 
   ws1.emitOpen();
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].type, "subscribed");
   ws1.emitMessage({ type: "ping" });
   assert.deepEqual(JSON.parse(ws1.sent[0]), { type: "pong" });
-  assert.equal(updates.length, 0);
+  assert.equal(updates.length, 1);
 
   ws1.emitMessage({ type: "room_update", room_id: "k7m2pqrs", revision: 2, room_status: "active" });
-  assert.equal(updates.length, 1);
-  assert.equal(updates[0].revision, 2);
+  assert.equal(updates.length, 2);
+  assert.equal(updates[1].revision, 2);
 
   // Unexpected close triggers exponential backoff: 1000ms -> 2000ms -> 4000ms -> 8000ms -> 15000ms
   ws1.emitClose(1006);

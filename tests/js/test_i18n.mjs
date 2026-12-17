@@ -38,6 +38,28 @@ test("Every data-i18n attribute in index.html exists in both EN and FA dictionar
   assert.deepEqual(missing, []);
 });
 
+test("Waiting overlay holds the friend invite and player banners have no avatars", () => {
+  const html = readFileSync(path.join(root, "src", "arychess", "web", "index.html"), "utf8");
+  const waiting = html.slice(html.indexOf('id="waiting-overlay"'), html.indexOf('id="boot-error"'));
+  assert.match(waiting, /id="room-invite"/);
+  assert.match(waiting, /id="btn-copy-room"/);
+  assert.match(html, /id="btn-rematch-room"/);
+  assert.doesNotMatch(html, /room-banner|id="room-code"|id="room-status"|id="room-seat"/);
+  assert.doesNotMatch(html, /class="avatar"|data-avatar|data-avatar-text|class="player-side"/);
+  assert.doesNotMatch(html, /player-meta|player-rating|data-rating/);
+});
+
+test("Turn flag sits beside the player name and the duplicate indicators and position card are gone", () => {
+  const html = readFileSync(path.join(root, "src", "arychess", "web", "index.html"), "utf8");
+  assert.doesNotMatch(html, /turn-indicator|turn-label|turn-dot/);
+  assert.doesNotMatch(html, /position-card|position-title|position-sub|position-result|position-icon/);
+  const nameLines = [...html.matchAll(/<div class="player-name-line">([\s\S]*?)<\/div>/g)].map((m) => m[1]);
+  assert.equal(nameLines.length, 2);
+  for (const line of nameLines) {
+    assert.match(line, /class="player-name"[\s\S]*class="turn-flag" data-turn/);
+  }
+});
+
 test("setLang switches active locale, direction, and {var} interpolation", () => {
   setLang("fa", { persist: false, apply: false });
   assert.equal(getLang(), "fa");

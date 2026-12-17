@@ -80,11 +80,10 @@ const refs = {
   reviewCtaCopy: $("review-cta-copy-text"),
   reviewCtaButton: $("btn-review-cta"),
   reviewCtaLabel: $("btn-review-cta-label"),
-  roomBanner: $("room-banner"),
-  roomCode: $("room-code"),
-  roomStatus: $("room-status"),
-  roomSeat: $("room-seat"),
   roomInvite: $("room-invite"),
+  waitingOverlay: $("waiting-overlay"),
+  waitingRoomCode: $("waiting-room-code"),
+  waitingCloseButton: $("btn-waiting-close"),
   copyRoomButton: $("btn-copy-room"),
   rematchRoomButton: $("btn-rematch-room"),
   drawBanner: $("draw-banner"),
@@ -95,20 +94,12 @@ const refs = {
 
 refs.players = { top: refs.topPlayer, bottom: refs.bottomPlayer };
 
-refs.turnLabel = $("turn-label");
-refs.turnDot = $("turn-dot");
 refs.moves = {
   list: $("move-list"),
   empty: $("move-empty"),
   count: $("move-count"),
   head: document.querySelector(".moves-grid-head"),
   branchNote: $("branch-note"),
-  positionTitle: $("position-title"),
-  positionSub: $("position-sub"),
-  positionResult: $("position-result"),
-  positionIcon: $("position-icon"),
-  turnLabel: refs.turnLabel,
-  turnDot: refs.turnDot,
   nav: {
     first: document.querySelector('[data-nav="first"]'),
     prev: document.querySelector('[data-nav="prev"]'),
@@ -828,12 +819,21 @@ function renderReviewCta(game) {
   }
 }
 
+let dismissedWaitingRoom = null;
+
 function renderRoom(game) {
   const room = game && game.room ? game.room : null;
   const status = (game && game.status) || {};
   const seat = room?.seat || null;
   const live = Boolean(room && room.status === "active" && status.state === "in_progress");
-  if (refs.roomBanner) refs.roomBanner.hidden = !room;
+  if (refs.waitingOverlay) {
+    refs.waitingOverlay.hidden = !(
+      room &&
+      room.status === "waiting" &&
+      seat &&
+      room.room_id !== dismissedWaitingRoom
+    );
+  }
   const drawButton = document.querySelector('[data-action="draw"]');
   const resignButton = document.querySelector('[data-action="resign"]');
   if (drawButton) drawButton.hidden = !(live && seat);
@@ -845,20 +845,7 @@ function renderRoom(game) {
     if (refs.drawBanner) refs.drawBanner.hidden = true;
     return;
   }
-  if (refs.roomCode) refs.roomCode.textContent = room.room_id;
-  if (refs.roomSeat) {
-    refs.roomSeat.textContent = seat
-      ? t("room.seat_you", { color: translateColor(seat) })
-      : t("room.seat_spectator");
-  }
-  if (refs.roomStatus) {
-    refs.roomStatus.textContent =
-      room.status === "waiting"
-        ? t("room.status_waiting")
-        : room.status === "finished"
-          ? t("room.status_finished")
-          : t("room.status_active");
-  }
+  if (refs.waitingRoomCode) refs.waitingRoomCode.textContent = room.room_id;
   if (refs.roomInvite) refs.roomInvite.value = shareRoomUrl(room.room_id);
 
   const offer = status.draw_offer_by;
@@ -1394,12 +1381,6 @@ async function startNewGame(event) {
     });
     if (!state) return;
     clearUrlParams("game", "room");
-    toast({
-      title: t("room.created_title"),
-      description: t("room.created_desc", { code: state.room?.room_id || "" }),
-      kind: "success",
-      duration: 8000,
-    });
     tabs.setActive("moves");
     if (!app.pollTimer) startEnginePolling();
     pollSoon(80);
@@ -2040,8 +2021,8 @@ function wireShell() {
 
   board = new BoardController(refs.board, {
     onMove: (uci) => {
-      if (reviewPanel?.isRetrying()) reviewPanel.handleRetryMove(uci);
-      else playMove(uci);
+      if (reviewPanel?.isRetrying()) return reviewPanel.handleRetryMove(uci);
+      return playMove(uci);
     },
     onPromotion: (pending) => showPromotion(pending),
     loadingElement: refs.boardLoading,
@@ -2183,6 +2164,10 @@ function wireShell() {
     if (event.key !== "Enter") return;
     event.preventDefault();
     joinRoom(event.target.value || "");
+  });
+  refs.waitingCloseButton?.addEventListener("click", () => {
+    dismissedWaitingRoom = app.game?.room?.room_id || null;
+    renderRoom(app.game);
   });
   refs.copyRoomButton?.addEventListener("click", async () => {
     const roomId = app.game?.room?.room_id;
@@ -2401,6 +2386,12 @@ function onKeyboard(event) {
   }
 
   if (document.querySelector("dialog[open]")) return;
+  if (event.key === "Escape" && refs.waitingOverlay && !refs.waitingOverlay.hidden) {
+    event.preventDefault();
+    dismissedWaitingRoom = app.game?.room?.room_id || null;
+    renderRoom(app.game);
+    return;
+  }
   const target = event.target;
   if (target && target.closest && target.closest("input, textarea, select, [contenteditable='true']")) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;

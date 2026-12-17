@@ -332,8 +332,8 @@ export function subscribeRoom(roomId, onUpdate) {
 
     socket.onopen = () => {
       delayMs = 1000;
-      if (openedOnce && typeof onUpdate === "function") {
-        onUpdate({ type: "reconnected", room_id: roomId });
+      if (typeof onUpdate === "function") {
+        onUpdate({ type: openedOnce ? "reconnected" : "subscribed", room_id: roomId });
       }
       openedOnce = true;
     };

@@ -1,7 +1,7 @@
 /** Player banners, captured material and the to-move glow. */
 
 import { t, translateColor } from "./i18n.js";
-import { app, player, playerAvatarText } from "./state.js";
+import { app, player } from "./state.js";
 
 const PIECE_LETTERS = { p: "P", n: "N", b: "B", r: "R", q: "Q", k: "K" };
 
@@ -99,9 +99,6 @@ function renderBanner(banner, game, color) {
   banner.classList.toggle("is-thinking", thinking);
   banner.classList.toggle("is-engine", Boolean(info.is_engine));
 
-  const avatarText = banner.querySelector("[data-avatar-text]");
-  if (avatarText) avatarText.textContent = playerAvatarText(info.name, color, info.is_engine);
-
   const name = banner.querySelector("[data-name]");
   if (name) {
     const rawName = String(info.name || "").trim();
@@ -117,15 +114,6 @@ function renderBanner(banner, game, color) {
     title.textContent = info.title || "";
     title.hidden = !info.title;
   }
-
-  const rating = banner.querySelector("[data-rating]");
-  if (rating) {
-    rating.textContent = info.rating ? String(info.rating) : "";
-    rating.hidden = !info.rating;
-  }
-
-  const side = banner.querySelector("[data-side]");
-  if (side) side.textContent = translateColor(color);
 
   const engine = banner.querySelector("[data-engine]");
   if (engine) engine.hidden = !info.is_engine;

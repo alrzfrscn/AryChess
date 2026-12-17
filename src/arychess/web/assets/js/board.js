@@ -161,14 +161,22 @@ export class BoardController {
     }
 
     this.lock();
-    const result = this.onMove(`${from}${to}`);
-    if (result === false && this.game) {
+    const restore = () => {
+      if (!this.game) return;
       this.render(this.game, {
         orientation: this.orientation,
         canPlay: this.canPlay,
         preview: this.preview,
         sandbox: this.sandbox,
       });
+    };
+    const result = this.onMove(`${from}${to}`);
+    if (result === false) {
+      restore();
+    } else if (result && typeof result.then === "function") {
+      result.then((ok) => {
+        if (ok === false) restore();
+      }, () => restore());
     }
   }
 

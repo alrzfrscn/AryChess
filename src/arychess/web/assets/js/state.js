@@ -1,7 +1,7 @@
 /** Shared UI state and small pure helpers. */
 
 import { Chess } from "../vendor/chess.js/chess.js";
-import { t, translateColor, translateTerminationReason } from "./i18n.js";
+import { t, translateColor } from "./i18n.js";
 
 export const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
@@ -170,61 +170,6 @@ export function resultTone(game) {
   if (result === "0-1") return "is-black";
   if (result === "1/2-1/2") return "is-draw";
   return "is-live";
-}
-
-export function positionTitle(game) {
-  if (!game) return t("status.white_to_move");
-  const status = game.status || {};
-  if (status.state === "checkmate") {
-    return t("status.checkmate", { winner: translateColor(status.winner) });
-  }
-  if (status.state === "timeout") {
-    return t("status.timeout", { winner: translateColor(status.winner) });
-  }
-  if (status.state === "resigned") {
-    return t("status.resigned", { winner: translateColor(status.winner) });
-  }
-  if (status.state === "draw") {
-    return translateTerminationReason(status.reason);
-  }
-  const turn = translateColor(sideToMove(game));
-  return status.check ? t("status.color_to_move_check", { color: turn }) : t("status.color_to_move", { color: turn });
-}
-
-export function turnDescription(game) {
-  if (!game) return t("status.white_to_move");
-  if (game.status.state === "checkmate") {
-    return t("status.won_checkmate", { winner: translateColor(game.status.winner) });
-  }
-  if (game.status.state === "timeout") {
-    return t("status.won_time", { winner: translateColor(game.status.winner) });
-  }
-  if (game.status.state === "resigned") {
-    return t("status.won_resignation", { winner: translateColor(game.status.winner) });
-  }
-  if (game.status.state === "draw") {
-    return game.status.reason === "agreement" ? t("status.players_agreed_draw") : t("status.game_drawn");
-  }
-  if (game.engine && game.engine.thinking) return t("status.thinking");
-  const turn = translateColor(game.turn);
-  return game.status.check ? t("status.color_to_move_check", { color: turn }) : t("status.color_to_move", { color: turn });
-}
-
-export function positionSubtitle(game) {
-  if (!game) return `${t("status.start_of_game")} · ${t("status.plies_progress", { ply: 0, total: 0 })}`;
-  if (!game.total_plies) {
-    const prefix = game.ply === 0 ? t("status.start_of_game") : t("status.initial_position");
-    return `${prefix} · ${t("status.plies_progress", { ply: 0, total: 0 })}`;
-  }
-  const move = game.last_move;
-  const after = move
-    ? t("status.after_move", {
-        num: move.move_number,
-        sep: move.color === "white" ? "." : "...",
-        san: move.san,
-      })
-    : t("status.initial_position");
-  return `${after} · ${t("status.plies_progress", { ply: game.ply, total: game.total_plies })}`;
 }
 
 export function sessionEvent(game) {

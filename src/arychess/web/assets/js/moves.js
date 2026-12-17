@@ -1,6 +1,4 @@
-/** Move timeline and position summary. */
-
-import { positionSubtitle, positionTitle, resultLabel, turnDescription } from "./state.js";
+/** Move timeline. */
 
 export function renderMoves(game, refs) {
   if (!game) return;
@@ -91,31 +89,4 @@ export function renderMoves(game, refs) {
   if (nav.last) nav.last.disabled = !game.can_next;
 
   if (refs.branchNote) refs.branchNote.hidden = !game.branch_available;
-  if (refs.positionTitle) refs.positionTitle.textContent = positionTitle(game);
-  if (refs.positionSub) refs.positionSub.textContent = positionSubtitle(game);
-  if (refs.positionResult) {
-    refs.positionResult.textContent = resultLabel(game);
-  }
-
-  if (refs.positionIcon) {
-    refs.positionIcon.classList.toggle("is-over", game.status.state !== "in_progress");
-    const use = refs.positionIcon.querySelector("use");
-    if (use) {
-      const icon =
-        game.status.state === "checkmate"
-          ? "#i-crown"
-          : game.status.state === "draw"
-            ? "#i-target"
-            : game.status.check
-              ? "#i-alert"
-              : "#i-activity";
-      use.setAttribute("href", icon);
-    }
-  }
-
-  if (refs.turnLabel) refs.turnLabel.textContent = turnDescription(game);
-  if (refs.turnDot) {
-    refs.turnDot.classList.toggle("is-black", game.turn === "black");
-    refs.turnDot.classList.toggle("is-check", Boolean(game.status.check));
-  }
 }

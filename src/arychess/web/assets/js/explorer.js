@@ -27,6 +27,7 @@ export class OpeningExplorer {
     this.dirty = false;
     this.refreshTimer = null;
     this.debounceMs = this.debounceMs ?? 250;
+    this.roomLocked = false;
 
     const id = (key, fallback) => document.getElementById(ids[key] || fallback);
     this.refs = {
@@ -52,10 +53,11 @@ export class OpeningExplorer {
 
   wire() {
     this.refs.toggle?.addEventListener("click", () => {
-      const expanded = this.refs.toggle.getAttribute("aria-expanded") !== "false";
-      this.refs.toggle.setAttribute("aria-expanded", String(!expanded));
-      if (this.refs.body) this.refs.body.hidden = expanded;
-      if (!expanded) this.refreshIfDirty();
+      if (this.isRoomLocked()) {
+        this.setExpanded(false);
+        return;
+      }
+      this.setExpanded(!this.isExpanded());
     });
 
     this.refs.continuations?.addEventListener("click", (event) => {
@@ -118,7 +120,24 @@ export class OpeningExplorer {
     this.onClearArrow();
   }
 
+  isRoomLocked() {
+    return !this.standalone && Boolean(this.game?.room);
+  }
+
+  isExpanded() {
+    if (this.refs.body) return !this.refs.body.hidden;
+    return this.refs.toggle?.getAttribute("aria-expanded") !== "false";
+  }
+
+  setExpanded(expanded) {
+    const open = Boolean(expanded) && !this.isRoomLocked();
+    this.refs.toggle?.setAttribute("aria-expanded", String(open));
+    if (this.refs.body) this.refs.body.hidden = !open;
+    if (open) this.refreshIfDirty();
+  }
+
   isVisible() {
+    if (this.isRoomLocked()) return false;
     if (this.refs.body?.hidden) return false;
     if (this.standalone) return true;
     if (typeof document !== "undefined" && document.getElementById("panel-moves")?.hidden) return false;
@@ -159,6 +178,22 @@ export class OpeningExplorer {
     this.game = game;
     if (this.standalone) return;
     const key = game ? `${game.game_id}:${game.ply}` : "";
+    const locked = this.isRoomLocked();
+    if (locked) {
+      if (!this.roomLocked) {
+        this.cancelPendingRefresh();
+        this.token++;
+        this.dirty = false;
+      }
+      this.roomLocked = true;
+      this.key = "";
+      this.refs.toggle?.setAttribute("aria-expanded", "false");
+      if (this.refs.toggle) this.refs.toggle.disabled = true;
+      if (this.refs.body) this.refs.body.hidden = true;
+      return;
+    }
+    this.roomLocked = false;
+    if (this.refs.toggle) this.refs.toggle.disabled = false;
     if (key === this.key) return;
     this.key = key;
     this.scheduleRefresh();
@@ -169,6 +204,10 @@ export class OpeningExplorer {
   }
 
   async refresh() {
+    if (this.isRoomLocked()) {
+      this.dirty = false;
+      return;
+    }
     if (!this.standalone && !this.isVisible()) {
       this.dirty = true;
       return;

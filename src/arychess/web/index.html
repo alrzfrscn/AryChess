@@ -290,31 +290,10 @@
 
       <main class="stage">
         <section class="board-column" aria-label="Chess table">
-          <div class="room-banner" id="room-banner" hidden>
-            <div class="room-banner-main">
-              <span class="room-code-chip"><span data-i18n="room.label">Room</span> <strong id="room-code">—</strong></span>
-              <span class="room-status" id="room-status">Waiting for a friend…</span>
-              <span class="panel-chip" id="room-seat">Spectator</span>
-            </div>
-            <div class="room-banner-actions">
-              <input
-                id="room-invite"
-                class="input room-invite-input"
-                type="text"
-                readonly
-                spellcheck="false"
-                aria-label="Room invite link"
-              />
-              <button type="button" class="btn btn-quiet btn-compact" id="btn-copy-room">
-                <svg class="icon"><use href="#i-copy" /></svg>
-                <span data-i18n="room.copy">Copy</span>
-              </button>
-              <button type="button" class="btn btn-primary btn-compact" id="btn-rematch-room" hidden>
-                <svg class="icon"><use href="#i-reset" /></svg>
-                <span data-i18n="room.rematch_swap">Rematch (swap)</span>
-              </button>
-            </div>
-          </div>
+          <button type="button" class="btn btn-primary btn-compact" id="btn-rematch-room" hidden>
+            <svg class="icon"><use href="#i-reset" /></svg>
+            <span data-i18n="room.rematch_swap">Rematch (swap)</span>
+          </button>
 
           <div class="draw-banner" id="draw-banner" hidden>
             <span class="draw-banner-text" id="draw-banner-text" data-i18n="room.draw_offer_theirs">Your opponent offers a draw.</span>
@@ -326,22 +305,15 @@
 
           <div class="player-banner" id="player-top" data-color="black">
             <div class="player-identity">
-              <div class="avatar" data-avatar>
-                <span data-avatar-text>B</span>
-              </div>
               <div class="player-copy">
                 <div class="player-name-line">
                   <span class="player-name" data-name>Black</span>
+                  <span class="turn-flag" data-turn hidden>To move</span>
                   <span class="player-title" data-title hidden></span>
                   <span class="engine-chip" data-engine hidden>
                     <svg class="icon"><use href="#i-cpu" /></svg>
                     Engine
                   </span>
-                </div>
-                <div class="player-meta">
-                  <span class="player-rating" data-rating hidden></span>
-                  <span class="player-side" data-side>Black</span>
-                  <span class="turn-flag" data-turn hidden>To move</span>
                 </div>
               </div>
             </div>
@@ -390,22 +362,15 @@
 
           <div class="player-banner" id="player-bottom" data-color="white">
             <div class="player-identity">
-              <div class="avatar" data-avatar>
-                <span data-avatar-text>W</span>
-              </div>
               <div class="player-copy">
                 <div class="player-name-line">
                   <span class="player-name" data-name>White</span>
+                  <span class="turn-flag" data-turn hidden>To move</span>
                   <span class="player-title" data-title hidden></span>
                   <span class="engine-chip" data-engine hidden>
                     <svg class="icon"><use href="#i-cpu" /></svg>
                     Engine
                   </span>
-                </div>
-                <div class="player-meta">
-                  <span class="player-rating" data-rating hidden></span>
-                  <span class="player-side" data-side>White</span>
-                  <span class="turn-flag" data-turn hidden>To move</span>
                 </div>
               </div>
             </div>
@@ -458,10 +423,6 @@
                 <svg class="icon"><use href="#i-volume" /></svg>
                 <span data-i18n="toolbar.sound">Sound</span>
               </button>
-            </div>
-            <div class="turn-indicator" id="turn-indicator">
-              <span class="turn-dot" id="turn-dot"></span>
-              <span id="turn-label" data-i18n="status.white_to_move">White to move</span>
             </div>
           </div>
         </section>
@@ -533,17 +494,6 @@
               <span class="move-empty-icon"><svg class="icon"><use href="#i-layers" /></svg></span>
               <p class="move-empty-title" data-i18n="moves.empty_title">No moves played yet</p>
               <p class="move-empty-copy" data-i18n="moves.empty_copy">Make a move on the board or load a game from Import.</p>
-            </div>
-
-            <div class="position-card" id="position-card">
-              <div class="position-status">
-                <span class="position-icon" id="position-icon"><svg class="icon"><use href="#i-activity" /></svg></span>
-                <div>
-                  <p class="position-title" id="position-title" data-i18n="status.white_to_move">White to move</p>
-                  <p class="position-sub" id="position-sub">Start of the game · 0 of 0 plies</p>
-                </div>
-              </div>
-              <span class="position-result" id="position-result">*</span>
             </div>
 
             <div class="review-cta" id="review-cta" hidden>
@@ -1970,6 +1920,45 @@
         </div>
       </div>
     </dialog>
+
+    <div class="waiting-overlay" id="waiting-overlay" hidden>
+      <div class="waiting-card" role="dialog" aria-modal="true" aria-labelledby="waiting-title">
+        <button
+          type="button"
+          class="icon-btn waiting-close"
+          id="btn-waiting-close"
+          data-i18n-aria="common.close"
+          aria-label="Close"
+        >
+          <svg class="icon"><use href="#i-x" /></svg>
+        </button>
+        <span class="spinner waiting-spinner" aria-hidden="true"></span>
+        <p class="eyebrow" data-i18n="room.friend_badge">Friend room</p>
+        <h2 id="waiting-title" data-i18n="room.status_waiting">Waiting for a friend to join…</h2>
+        <p class="waiting-copy" data-i18n="room.waiting_copy">
+          Send the invite link to your friend. The game starts as soon as they join.
+        </p>
+        <div class="waiting-code">
+          <span data-i18n="room.label">Room</span>
+          <strong id="waiting-room-code">—</strong>
+        </div>
+        <div class="waiting-invite">
+          <input
+            id="room-invite"
+            class="input room-invite-input"
+            type="text"
+            readonly
+            spellcheck="false"
+            data-i18n-aria="room.invite_label"
+            aria-label="Invite"
+          />
+          <button type="button" class="btn btn-quiet btn-compact" id="btn-copy-room">
+            <svg class="icon"><use href="#i-copy" /></svg>
+            <span data-i18n="room.copy">Copy</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <div class="boot-screen" id="boot-error" hidden>
       <div class="boot-card">
