@@ -4,7 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#080b0f" />
+    <meta name="theme-color" content="#0b0e0d" />
+    <script src="assets/js/theme-boot.js"></script>
     <meta
       name="description"
       content="AryChess — a precision web chess studio with Stockfish 400–3000 Elo in your browser, live evaluation, Game Review, opening explorer, and online rooms."
@@ -186,26 +187,59 @@
           <circle cx="12" cy="12" r="3.2" />
           <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.79 1 1.44 1.07H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
         </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />
+        </symbol>
+        <symbol id="i-menu" viewBox="0 0 24 24">
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24">
+          <path d="M12 5v14M5 12h14" />
+        </symbol>
       </defs>
     </svg>
 
-    <div class="ambient" aria-hidden="true">
-      <span class="ambient-glow ambient-glow-a"></span>
-      <span class="ambient-glow ambient-glow-b"></span>
-      <span class="ambient-grid"></span>
-    </div>
-
     <div class="app-shell" id="app">
-      <aside class="sidebar" aria-label="Primary navigation">
+      <header class="mobile-topbar">
+        <button type="button" class="topbar-icon-btn" id="btn-drawer-open" aria-controls="sidebar" aria-expanded="false" aria-label="Menu" data-i18n-aria="nav.menu">
+          <svg class="icon"><use href="#i-menu" /></svg>
+        </button>
+        <div class="topbar-brand">
+          <div class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" /></div>
+          <span class="brand-name" data-i18n="app.name">AryChess</span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="topbar-icon-btn theme-toggle" data-theme-toggle aria-label="Switch theme" data-i18n-aria="theme.toggle">
+            <svg class="icon theme-icon-moon"><use href="#i-moon" /></svg>
+            <svg class="icon theme-icon-sun"><use href="#i-sun" /></svg>
+          </button>
+          <button type="button" class="btn btn-primary btn-compact topbar-new-game" data-new-game>
+            <svg class="icon"><use href="#i-plus" /></svg>
+            <span data-i18n="nav.new_game">New game</span>
+          </button>
+        </div>
+      </header>
+
+      <button type="button" class="drawer-scrim" id="drawer-scrim" tabindex="-1" aria-hidden="true"></button>
+
+      <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">
             <img src="assets/logo.svg" alt="" />
           </div>
           <div class="brand-copy">
             <span class="brand-name" data-i18n="app.name">AryChess</span>
-            <span class="brand-tag" data-i18n="app.subtitle">Chess Studio</span>
           </div>
         </div>
+
+        <button type="button" class="btn btn-primary sidebar-new-game-btn" id="btn-new-game">
+          <svg class="icon"><use href="#i-plus" /></svg>
+          <span data-i18n="nav.new_game">New game</span>
+        </button>
 
         <nav class="sidebar-scroll">
           <section class="nav-section">
@@ -214,26 +248,19 @@
               <span class="nav-icon"><svg class="icon"><use href="#i-users" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.pass_play">Pass &amp; Play</span>
-                <span class="nav-sub" data-i18n="newgame.mode_pass_sub">Human vs Human</span>
               </span>
             </button>
             <button type="button" class="nav-item" data-mode="stockfish">
               <span class="nav-icon"><svg class="icon"><use href="#i-cpu" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.stockfish">Play vs Stockfish</span>
-                <span class="nav-sub" data-i18n="newgame.mode_sf_sub">Engine challenge</span>
               </span>
             </button>
             <button type="button" class="nav-item" data-mode="online">
               <span class="nav-icon"><svg class="icon"><use href="#i-users" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.online">Play a Friend</span>
-                <span class="nav-sub" data-i18n="newgame.mode_friend_sub">Online invite</span>
               </span>
-            </button>
-            <button type="button" class="btn btn-primary sidebar-new-game-btn" id="btn-new-game">
-              <svg class="icon"><use href="#i-reset" /></svg>
-              <span data-i18n="nav.new_game">New game</span>
             </button>
           </section>
 
@@ -243,35 +270,30 @@
               <span class="nav-icon"><svg class="icon"><use href="#i-globe" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.scout">Import Online</span>
-                <span class="nav-sub" data-i18n="nav.scout_sub">Chess.com · Lichess</span>
               </span>
             </button>
             <button type="button" class="nav-item" data-open-tab="import">
               <span class="nav-icon"><svg class="icon"><use href="#i-upload" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.import">Import PGN / FEN</span>
-                <span class="nav-sub" data-i18n="import.tab_text">Text import</span>
               </span>
             </button>
             <button type="button" class="nav-item" data-open-tab="training">
               <span class="nav-icon"><svg class="icon"><use href="#i-target" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.training">Training</span>
-                <span class="nav-sub" data-i18n="nav.training_sub">Endgames &amp; openings</span>
               </span>
             </button>
             <button type="button" class="nav-item" data-open-tab="editor">
               <span class="nav-icon"><svg class="icon"><use href="#i-scan" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.editor">Board Editor</span>
-                <span class="nav-sub" data-i18n="nav.editor_sub">Set up a position</span>
               </span>
             </button>
             <button type="button" class="nav-item" data-open-tab="history">
               <span class="nav-icon"><svg class="icon"><use href="#i-archive" /></svg></span>
               <span class="nav-copy">
                 <span class="nav-label" data-i18n="nav.history">History / Archive</span>
-                <span class="nav-sub" data-i18n="nav.history_sub">Saved games</span>
               </span>
             </button>
           </section>
@@ -284,6 +306,10 @@
               <span data-i18n="nav.settings">Settings</span>
             </span>
             <span class="settings-lang-pill" id="sidebar-lang-pill" data-i18n="nav.lang_chip">EN</span>
+          </button>
+          <button type="button" class="sidebar-theme-btn theme-toggle" data-theme-toggle aria-label="Switch theme" data-i18n-aria="theme.toggle" data-i18n-title="theme.toggle">
+            <svg class="icon theme-icon-moon"><use href="#i-moon" /></svg>
+            <svg class="icon theme-icon-sun"><use href="#i-sun" /></svg>
           </button>
         </div>
       </aside>
@@ -339,7 +365,6 @@
 
             <div class="board-frame" id="board-frame">
               <div id="board" class="board" role="application" data-i18n-aria="board.aria" aria-label="Chessboard"></div>
-              <div class="board-sheen" aria-hidden="true"></div>
               <div class="board-loading" id="board-loading">
                 <span class="spinner"></span>
                 <span data-i18n="board.loading_title">Preparing chessboard</span>
@@ -570,7 +595,6 @@
           >
             <div class="panel-head">
               <div>
-                <p class="eyebrow" data-i18n="scout.eyebrow">Chess.com · Lichess</p>
                 <h2 id="scout-panel-title" data-i18n="scout.title">Import Online</h2>
               </div>
               <span class="panel-chip panel-chip-warm" id="scout-state-chip" data-i18n="scout.chip_idle">Online</span>
@@ -869,15 +893,8 @@
             tabindex="0"
             hidden
           >
-            <div class="panel-back-bar">
-              <button type="button" class="panel-back-btn" data-open-tab="moves">
-                <svg class="icon"><use href="#i-arrow-left" /></svg>
-                <span data-i18n="nav.back_to_game">← Back to Game</span>
-              </button>
-            </div>
             <div class="panel-head">
               <div>
-                <p class="eyebrow" data-i18n="import.eyebrow">Import &amp; Export</p>
                 <h2 id="import-panel-title" data-i18n="import.title">Paste PGN or FEN</h2>
               </div>
               <span class="panel-chip">PGN · FEN</span>
@@ -961,15 +978,8 @@
             tabindex="0"
             hidden
           >
-            <div class="panel-back-bar">
-              <button type="button" class="panel-back-btn" data-open-tab="moves">
-                <svg class="icon"><use href="#i-arrow-left" /></svg>
-                <span data-i18n="nav.back_to_game">← Back to Game</span>
-              </button>
-            </div>
             <div class="panel-head">
               <div>
-                <p class="eyebrow" data-i18n="training.eyebrow">Training</p>
                 <h2 id="training-panel-title" data-i18n="training.title">Training</h2>
               </div>
               <span class="panel-chip panel-chip-warm">ECO</span>
@@ -1051,15 +1061,8 @@
             tabindex="0"
             hidden
           >
-            <div class="panel-back-bar">
-              <button type="button" class="panel-back-btn" data-open-tab="moves">
-                <svg class="icon"><use href="#i-arrow-left" /></svg>
-                <span data-i18n="nav.back_to_game">← Back to Game</span>
-              </button>
-            </div>
             <div class="panel-head">
               <div>
-                <p class="eyebrow" data-i18n="nav.section_workspace">Workspace</p>
                 <h2 id="editor-panel-title" data-i18n="nav.editor">Board Editor</h2>
               </div>
               <span class="panel-chip">FEN</span>
@@ -1390,15 +1393,8 @@
             tabindex="0"
             hidden
           >
-            <div class="panel-back-bar">
-              <button type="button" class="panel-back-btn" data-open-tab="moves">
-                <svg class="icon"><use href="#i-arrow-left" /></svg>
-                <span data-i18n="nav.back_to_game">← Back to Game</span>
-              </button>
-            </div>
             <div class="panel-head">
               <div>
-                <p class="eyebrow" data-i18n="history.eyebrow">Archive</p>
                 <h2 id="history-panel-title" data-i18n="history.title">Game history</h2>
               </div>
               <span class="panel-chip panel-chip-warm" id="history-state-chip" data-i18n="source.local">Local</span>
@@ -1719,6 +1715,18 @@
         </div>
 
         <div class="settings-scroll">
+          <section class="settings-section" aria-labelledby="settings-appearance-heading">
+            <div class="settings-section-head">
+              <h3 id="settings-appearance-heading" data-i18n="settings.appearance_title">Appearance</h3>
+              <p data-i18n="settings.appearance_copy">Choose Light, Dark, or match your device setting.</p>
+            </div>
+            <div class="segmented settings-theme-switch" role="group" aria-label="Color theme" data-i18n-aria="settings.appearance_aria">
+              <button type="button" class="segmented-btn" data-theme-mode="light" aria-pressed="false" data-i18n="settings.appearance_light">Light</button>
+              <button type="button" class="segmented-btn" data-theme-mode="dark" aria-pressed="false" data-i18n="settings.appearance_dark">Dark</button>
+              <button type="button" class="segmented-btn" data-theme-mode="system" aria-pressed="false" data-i18n="settings.appearance_system">System</button>
+            </div>
+          </section>
+
           <section class="settings-section" aria-labelledby="settings-lang-heading">
             <div class="settings-section-head">
               <h3 id="settings-lang-heading" data-i18n="settings.lang_title">Language / زبان</h3>

@@ -106,6 +106,7 @@ export class OpeningExplorer {
       this.refs.results.hidden = true;
       this.refs.results.replaceChildren();
     }
+    this.study([]);
     this.refresh();
   }
 
@@ -295,8 +296,9 @@ export class OpeningExplorer {
   /** Load a UCI line on the table as a study game. */
   study(uciLine, label = "") {
     if (this.standalone) this.line = [...uciLine];
-    const pgn = this.buildPgn(uciLine);
-    if (!pgn) return;
+    // chess.js returns an empty PGN for a zero-move line; signal a reset instead.
+    const pgn = uciLine.length ? this.buildPgn(uciLine) : "";
+    if (pgn === null) return;
     this.onStudyLine(pgn, label);
   }
 

@@ -27,8 +27,11 @@ const EN_STRINGS = {
   "nav.history": "History / Archive",
   "nav.history_sub": "Saved games",
   "nav.settings": "Settings",
-  "nav.back_to_game": "← Back to Game",
   "nav.lang_chip": "EN",
+  "nav.menu": "Open menu",
+  "theme.toggle": "Switch light or dark theme",
+  "theme.switch_light": "Switch to light theme",
+  "theme.switch_dark": "Switch to dark theme",
 
   // Board & Toolbar
   "board.aria": "Chessboard",
@@ -477,14 +480,12 @@ const EN_STRINGS = {
   "history.trend_note_many": "Accuracy & Est. Elo across {count} reviewed games.",
 
   // Import & Editor Panel
-  "import.eyebrow": "Import & Export",
   "import.title": "Paste PGN or FEN",
   "import.tab_text": "Text import",
   "import.tab_editor": "Board editor",
   "import.tab_drills": "Endgame drills",
 
   // Training (endgame drills + interactive openings prototype)
-  "training.eyebrow": "Training",
   "training.title": "Training",
   "training.copy": "Explore book openings move by move, or practise classic endgames against Stockfish.",
   "training.tab_endgame": "Endgames",
@@ -628,8 +629,14 @@ const EN_STRINGS = {
   // Settings Modal
   "settings.eyebrow": "Preferences",
   "settings.title": "Settings",
-  "settings.subtitle": "Language, board theme, audio & visuals, engine status, and shortcuts.",
-  "settings.lang_title": "Language / زبان",
+  "settings.subtitle": "Language, appearance, board theme, audio & visuals, engine status, and shortcuts.",
+  "settings.appearance_title": "Appearance",
+  "settings.appearance_copy": "Choose Light, Dark, or match your device setting.",
+  "settings.appearance_aria": "Color theme",
+  "settings.appearance_light": "Light",
+  "settings.appearance_dark": "Dark",
+  "settings.appearance_system": "System",
+  "settings.lang_title": "Language",
   "settings.lang_copy": "Switch interface language and layout direction immediately.",
   "settings.lang_en": "English",
   "settings.lang_fa": "فارسی",
@@ -760,13 +767,13 @@ const EN_STRINGS = {
   // Import Online & External Monitoring
   "nav.scout": "Import Online",
   "nav.scout_sub": "Chess.com · Lichess",
-  "scout.eyebrow": "Chess.com · Lichess",
   "scout.title": "Import Online",
   "scout.tab_games": "Games",
   "scout.tab_overview": "Overview",
   "scout.tab_profile": "Profile",
   "scout.profile_title": "Your profiles",
   "scout.profile_active": "Active",
+  "scout.profile_refetch": "Refetch {user}",
   "scout.profile_remove": "Remove {user}",
   "scout.profile_remove_title": "Remove profile?",
   "scout.profile_remove_copy": "{user}'s fetched games will no longer be tracked. The saved games stay in your archive.",
@@ -883,8 +890,11 @@ const FA_STRINGS = {
   "nav.history": "تاریخچه و آرشیو",
   "nav.history_sub": "بازی‌های ذخیره‌شده",
   "nav.settings": "تنظیمات",
-  "nav.back_to_game": "بازگشت به بازی ←",
   "nav.lang_chip": "فا",
+  "nav.menu": "باز کردن منو",
+  "theme.toggle": "تغییر پوسته روشن یا تیره",
+  "theme.switch_light": "تغییر به پوسته روشن",
+  "theme.switch_dark": "تغییر به پوسته تیره",
 
   // Board & Toolbar
   "board.aria": "صفحه شطرنج",
@@ -1333,14 +1343,12 @@ const FA_STRINGS = {
   "history.trend_note_many": "دقت و ریتینگ در {count} بازی تحلیل‌شده.",
 
   // Import & Editor Panel
-  "import.eyebrow": "ورود و خروجی",
   "import.title": "ورود PGN یا FEN",
   "import.tab_text": "ورود متنی",
   "import.tab_editor": "چینش صفحه",
   "import.tab_drills": "تمرین‌های آخر بازی",
 
   // Training (endgame drills + interactive openings prototype)
-  "training.eyebrow": "تمرین",
   "training.title": "تمرین",
   "training.copy": "شروع بازی‌ها را قدم‌به‌قدم در کتابخانه بررسی کنید یا آخر بازی‌های کلاسیک را در برابر استاک‌فیش تمرین کنید.",
   "training.tab_endgame": "آخر بازی‌ها",
@@ -1484,8 +1492,14 @@ const FA_STRINGS = {
   // Settings Modal
   "settings.eyebrow": "سفارشی‌سازی",
   "settings.title": "تنظیمات",
-  "settings.subtitle": "انتخاب زبان، پوسته صفحه، صدا و راهنما، وضعیت موتور و کلیدهای میانبر.",
-  "settings.lang_title": "زبان رابط کاربری / Language",
+  "settings.subtitle": "انتخاب زبان، پوسته، رنگ صفحه، صدا و راهنما، وضعیت موتور و کلیدهای میانبر.",
+  "settings.appearance_title": "پوسته برنامه",
+  "settings.appearance_copy": "پوسته روشن، تیره یا هماهنگ با تنظیم دستگاه را انتخاب کنید.",
+  "settings.appearance_aria": "پوسته رنگ",
+  "settings.appearance_light": "روشن",
+  "settings.appearance_dark": "تیره",
+  "settings.appearance_system": "هماهنگ با دستگاه",
+  "settings.lang_title": "زبان رابط کاربری",
   "settings.lang_copy": "زبان و جهت چیدمان برنامه بلافاصله تغییر می‌کند.",
   "settings.lang_en": "English",
   "settings.lang_fa": "فارسی",
@@ -1616,13 +1630,13 @@ const FA_STRINGS = {
   // Import Online & External Monitoring
   "nav.scout": "ورود آنلاین",
   "nav.scout_sub": "چس‌دات‌کام · لیچس",
-  "scout.eyebrow": "چس‌دات‌کام · لیچس",
   "scout.title": "ورود آنلاین",
   "scout.tab_games": "بازی‌ها",
   "scout.tab_overview": "نمای کلی",
   "scout.tab_profile": "پروفایل",
   "scout.profile_title": "پروفایل‌های شما",
   "scout.profile_active": "فعال",
+  "scout.profile_refetch": "دریافت مجدد {user}",
   "scout.profile_remove": "حذف {user}",
   "scout.profile_remove_title": "پروفایل حذف شود؟",
   "scout.profile_remove_copy": "بازی‌های دریافت‌شده‌ی {user} دیگر پایش نمی‌شوند. بازی‌های ذخیره‌شده در آرشیو شما باقی می‌مانند.",

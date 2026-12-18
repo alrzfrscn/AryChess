@@ -288,7 +288,7 @@ export class ScoutPanel {
     this.render();
   }
 
-  async fetchPlayer({ platform = null, username = null } = {}) {
+  async fetchPlayer({ platform = null, username = null, limit = null } = {}) {
     if (this.fetching || this.batchRunning) return;
     const rawUser = String(username ?? this.refs.username?.value ?? "").trim();
     if (!rawUser) {
@@ -299,10 +299,10 @@ export class ScoutPanel {
     this.hideFeedback();
     this.fetching = true;
     this.syncFetchButton();
-    const limit = Number(this.refs.limit?.value || 20);
+    const fetchLimit = Number(limit) > 0 ? Math.floor(Number(limit)) : Number(this.refs.limit?.value || 20);
     const timeClass = (this.refs.timeClass?.value || "").trim() || null;
     try {
-      const data = await call("fetch_external_player", fetchPlatform, rawUser, limit, timeClass);
+      const data = await call("fetch_external_player", fetchPlatform, rawUser, fetchLimit, timeClass);
       this.players = Array.isArray(data.players) ? data.players : [];
       this.activePlayerKey = data.player?.player_key || null;
       this.monitor = data.monitor || null;
@@ -394,6 +394,9 @@ export class ScoutPanel {
     if (this.refs.quickFetchBtn) this.refs.quickFetchBtn.disabled = this.fetching;
     if (this.refs.fetchLabel) this.refs.fetchLabel.textContent = label;
     if (this.refs.quickFetchLabel) this.refs.quickFetchLabel.textContent = label;
+    for (const button of this.refs.profileList?.querySelectorAll(".scout-profile-refetch, .scout-profile-remove") || []) {
+      button.disabled = this.fetching || this.batchRunning;
+    }
   }
 
   syncFetchMoreButton() {
@@ -748,8 +751,26 @@ export class ScoutPanel {
         }
       });
 
+      const refetch = el("button", "scout-profile-refetch");
+      refetch.type = "button";
+      refetch.disabled = this.fetching || this.batchRunning;
+      const refetchLabel = t("scout.profile_refetch", { user: player.username || player.display_name || "" });
+      refetch.setAttribute("aria-label", refetchLabel);
+      refetch.title = refetchLabel;
+      refetch.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-reset" /></svg>';
+      refetch.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (this.fetching || this.batchRunning) return;
+        this.fetchPlayer({
+          platform: player.platform,
+          username: player.username,
+          limit: Number(player.total_games) || Number(this.refs.limit?.value || 20),
+        });
+      });
+
       const remove = el("button", "scout-profile-remove");
       remove.type = "button";
+      remove.disabled = this.fetching || this.batchRunning;
       remove.setAttribute("aria-label", t("scout.profile_remove", { user: player.username || player.display_name || "" }));
       remove.title = t("scout.profile_remove", { user: player.username || "" });
       remove.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x" /></svg>';
@@ -760,7 +781,7 @@ export class ScoutPanel {
 
       row.append(main);
       if (isActive) row.append(el("span", "scout-profile-active", t("scout.profile_active")));
-      row.append(remove);
+      row.append(refetch, remove);
       list.append(row);
     }
   }

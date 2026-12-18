@@ -9,7 +9,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const inputPath = path.join(root, "src", "arychess", "web", "src", "styles.css");
+const srcDir = path.join(root, "src", "arychess", "web", "src");
+const inputPaths = ["styles.css", "studio.css"].map((name) => path.join(srcDir, name));
 const outputPath = path.join(root, "src", "arychess", "web", "assets", "css", "app.css");
 
 function minifyCss(source) {
@@ -107,8 +108,8 @@ function minifyCss(source) {
 }
 
 async function build() {
-  const source = await readFile(inputPath, "utf8");
-  const css = minifyCss(source);
+  const parts = await Promise.all(inputPaths.map((file) => readFile(file, "utf8")));
+  const css = minifyCss(parts.join("\n"));
   await mkdir(path.dirname(outputPath), { recursive: true });
   await writeFile(outputPath, css, "utf8");
   const kb = (Buffer.byteLength(css, "utf8") / 1024).toFixed(1);
@@ -119,10 +120,12 @@ await build();
 
 if (process.argv.includes("--watch")) {
   let timer = null;
-  watch(inputPath, () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      build().catch((err) => console.error(err));
-    }, 60);
-  });
+  for (const file of inputPaths) {
+    watch(file, () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        build().catch((err) => console.error(err));
+      }, 60);
+    });
+  }
 }

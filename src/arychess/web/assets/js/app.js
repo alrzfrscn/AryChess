@@ -33,6 +33,7 @@ import {
   resultTone,
   sessionEvent,
   sourceLabel,
+  START_FEN,
   titleCase,
 } from "./state.js";
 import { askConfirm, closeDialog, copyText, openDialog, TabController, toast } from "./ui.js";
@@ -165,6 +166,93 @@ function shouldPollServerEngine() {
   return true;
 }
 
+/* UI color theme: light / dark / system, mirrored to <html class="dark">. */
+const UI_THEME_KEY = "aryChess.uiTheme";
+const darkMedia = window.matchMedia("(prefers-color-scheme: dark)");
+
+function storedUiTheme() {
+  try {
+    const value = window.localStorage.getItem(UI_THEME_KEY);
+    return value === "light" || value === "dark" || value === "system" ? value : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function resolvedUiTheme(mode) {
+  return mode === "system" ? (darkMedia.matches ? "dark" : "light") : mode;
+}
+
+function syncThemeControls() {
+  const mode = storedUiTheme();
+  const dark = document.documentElement.classList.contains("dark");
+  for (const button of document.querySelectorAll("[data-theme-mode]")) {
+    const selected = button.dataset.themeMode === mode;
+    button.classList.toggle("is-active", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  }
+  const label = t(dark ? "theme.switch_light" : "theme.switch_dark");
+  for (const button of document.querySelectorAll("[data-theme-toggle]")) {
+    button.setAttribute("aria-label", label);
+    button.setAttribute("title", label);
+  }
+}
+
+function applyUiTheme(mode, { persist = true } = {}) {
+  const next = mode === "light" || mode === "dark" ? mode : "system";
+  const dark = resolvedUiTheme(next) === "dark";
+  const root = document.documentElement;
+  root.classList.toggle("dark", dark);
+  root.dataset.themeMode = next;
+  if (persist) {
+    try {
+      window.localStorage.setItem(UI_THEME_KEY, next);
+    } catch {
+      // Private mode or sandboxed storage.
+    }
+  }
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", dark ? "dark" : "light");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0b0e0d" : "#f5f5f0");
+  syncThemeControls();
+  window.dispatchEvent(new CustomEvent("arychess:theme", { detail: { mode: next, dark } }));
+}
+
+function toggleUiTheme() {
+  applyUiTheme(document.documentElement.classList.contains("dark") ? "light" : "dark");
+}
+
+/* Off-canvas navigation for tablet and mobile (< 1280px). */
+const drawerMedia = window.matchMedia("(max-width: 1279px)");
+
+function setDrawerOpen(open) {
+  const sidebar = $("sidebar");
+  const trigger = $("btn-drawer-open");
+  const mobile = drawerMedia.matches;
+  const show = Boolean(open) && mobile;
+  document.body.classList.toggle("drawer-open", show);
+  trigger?.setAttribute("aria-expanded", String(show));
+  trigger?.setAttribute("aria-label", t(show ? "common.close" : "nav.menu"));
+  if (!sidebar) return;
+  if (mobile && !show) sidebar.setAttribute("inert", "");
+  else sidebar.removeAttribute("inert");
+  if (show) requestAnimationFrame(() => sidebar.querySelector("button")?.focus());
+  else if (mobile && sidebar.contains(document.activeElement)) trigger?.focus();
+}
+
+function closeDrawer() {
+  if (document.body.classList.contains("drawer-open")) setDrawerOpen(false);
+}
+
+function wireDrawer() {
+  $("btn-drawer-open")?.addEventListener("click", () => setDrawerOpen(!document.body.classList.contains("drawer-open")));
+  $("drawer-scrim")?.addEventListener("click", closeDrawer);
+  $("sidebar")?.addEventListener("click", (event) => {
+    if (event.target.closest("button")) closeDrawer();
+  });
+  drawerMedia.addEventListener("change", () => setDrawerOpen(false));
+  setDrawerOpen(false);
+}
+
 function clearUrlParams(...keys) {
   try {
     const url = new URL(window.location.href);
@@ -248,6 +336,7 @@ function applyLanguage(lang) {
   renderEngineStatusCard();
   syncSoundButton();
   syncSettingsVisuals();
+  syncThemeControls();
   syncNewGameForm();
   panel?.refreshLocale?.();
   editorPanel?.refreshLocale?.();
@@ -425,7 +514,7 @@ function renderEval(game) {
       refs.evalValue.dataset.tone = "neutral";
     }
     if (wasmThinking && refs.evalValue) refs.evalValue.textContent = "\u2026";
-    if (refs.evalPhase) refs.evalPhase.textContent = wasmThinking ? "\u2026" : "OFF";
+    if (refs.evalPhase) refs.evalPhase.textContent = wasmThinking ? "\u2026" : "\u2014";
     rail.title = engine && engine.note ? engine.note : t("eval.unavailable");
     return;
   }
@@ -1024,6 +1113,14 @@ async function navigateBy(delta) {
 
 /** Load a UCI book line (built by the explorer) as a study game. */
 async function studyOpeningLine(pgn, label = "", { stay = false } = {}) {
+  if (!pgn && !label) {
+    const reset = await withBusy(() => call("load_fen", START_FEN));
+    if (reset) {
+      clearUrlParams("game", "room");
+      tabs.setActive(stay ? "training" : "moves");
+    }
+    return;
+  }
   if (!pgn || app.busy) return;
   const state = await withBusy(() => call("load_pgn", pgn), {
     successTitle: "Opening on the table",
@@ -1859,7 +1956,7 @@ function startClockTicker() {
 }
 
 function scrollToInspectorOnMobile() {
-  if (window.matchMedia("(max-width: 1024px)").matches) {
+  if (window.matchMedia("(max-width: 1279px)").matches) {
     document.querySelector(".inspector")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 }
@@ -2151,6 +2248,20 @@ function wireShell() {
   });
 
   refs.newGameButton?.addEventListener("click", () => openNewGame());
+  for (const button of document.querySelectorAll("[data-new-game]")) {
+    button.addEventListener("click", () => openNewGame());
+  }
+  for (const button of document.querySelectorAll("[data-theme-toggle]")) {
+    button.addEventListener("click", toggleUiTheme);
+  }
+  for (const button of document.querySelectorAll("[data-theme-mode]")) {
+    button.addEventListener("click", () => applyUiTheme(button.dataset.themeMode));
+  }
+  darkMedia.addEventListener("change", () => {
+    if (storedUiTheme() === "system") applyUiTheme("system", { persist: false });
+  });
+  applyUiTheme(storedUiTheme(), { persist: false });
+  wireDrawer();
   refs.settingsButton?.addEventListener("click", openSettingsDialog);
   refs.reviewCtaButton?.addEventListener("click", () => {
     tabs.setActive("review");
@@ -2347,6 +2458,11 @@ function wireShell() {
     searchOpenings: (query, ecoPrefix, limit) => call("search_openings", query, ecoPrefix, limit),
     studyOpeningLine,
     setBoardTheme: (name) => applyBoardTheme(name),
+    setUiTheme: (mode) => applyUiTheme(mode),
+    toggleUiTheme,
+    getUiTheme: () => ({ mode: storedUiTheme(), resolved: resolvedUiTheme(storedUiTheme()) }),
+    openDrawer: () => setDrawerOpen(true),
+    closeDrawer,
     getHistoryData: () => historyPanel?.data || null,
     refreshHistory: () => historyPanel?.refresh({ silent: true }),
     listHistory: (limit, offset, mode, query) =>
@@ -2372,6 +2488,12 @@ function wireShell() {
 
 function onKeyboard(event) {
   if (event.defaultPrevented) return;
+
+  if (event.key === "Escape" && document.body.classList.contains("drawer-open")) {
+    event.preventDefault();
+    closeDrawer();
+    return;
+  }
 
   if (event.key === "Escape" && reviewPanel?.hasPreview()) {
     event.preventDefault();
