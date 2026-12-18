@@ -1374,6 +1374,8 @@ function openNewGame(mode = null) {
 
   syncNewGameForm();
   openDialog(refs.newGameDialog);
+  // Phones/tablets: focusing a text field here pops the on-screen keyboard before the user taps it.
+  if (window.matchMedia("(pointer: coarse)").matches || window.innerWidth <= 767) return;
   requestAnimationFrame(() => {
     const input =
       app.newMode === "online"

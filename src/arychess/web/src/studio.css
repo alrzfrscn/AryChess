@@ -1777,6 +1777,27 @@ html.dark .toggle-pill > span { background: var(--muted); }
 :root:not(.dark) .retry-panel.is-wrong .retry-prompt { color: #b3261e; }
 :root:not(.dark) .scout-profile-remove:hover { color: #b3261e; }
 
+/* Desktop: Training opening explorer fills the dock and anchors to the page bottom */
+@media (min-width: 1280px) {
+  #panel-training > :not(#training-pane-openings),
+  #training-pane-openings > :not(#training-opening-card),
+  #training-opening-body > :not(.opening-continuations) { flex: none; }
+  #training-pane-openings:not([hidden]) {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+  }
+  #training-opening-card {
+    display: flex;
+    flex: 1;
+    min-height: 280px;
+    flex-direction: column;
+  }
+  #training-opening-body { flex: 1; min-height: 0; }
+  #training-opening-continuations { flex: 1; min-height: 0; max-height: none; }
+}
+
 /* --------------------------------------------------------------------------
    11. Tablet (<= 1279px): top bar + off-canvas sidebar drawer
    -------------------------------------------------------------------------- */
@@ -1976,8 +1997,8 @@ html.dark .toggle-pill > span { background: var(--muted); }
    12. Mobile (<= 767px)
    -------------------------------------------------------------------------- */
 @media (max-width: 767px) {
-  .mobile-topbar { height: 56px; padding: 0 6px; gap: 2px; }
-  .topbar-new-game { height: 44px; min-height: 44px; padding: 0 12px; }
+  .mobile-topbar { height: 52px; padding: 0 6px; gap: 2px; }
+  .topbar-new-game { height: 40px; min-height: 40px; padding: 0 10px; }
   .stage { padding: 8px 8px 4px; }
 
   .board-column {
@@ -2019,15 +2040,15 @@ html.dark .toggle-pill > span { background: var(--muted); }
   .eval-track { width: 6px; border-radius: 3px; }
 
   .board-toolbar {
-    height: 48px;
-    min-height: 48px;
+    height: 44px;
+    min-height: 44px;
     padding: 0 2px;
     border-radius: 9px;
   }
   .tool-group { gap: 0; }
   .tool-btn {
-    height: 44px;
-    min-width: 44px;
+    height: 40px;
+    min-width: 40px;
     padding: 0 6px;
     gap: 4px;
     font-size: 11px;
@@ -2046,12 +2067,12 @@ html.dark .toggle-pill > span { background: var(--muted); }
 
   .inspector {
     width: auto;
-    min-height: 320px;
+    min-height: 0;
     margin: 8px 8px 20px;
     border-radius: 11px;
   }
-  .inspector-tabs { height: 44px; padding: 0 8px; }
-  .inspector-tab { min-height: 44px; padding: 0 12px; }
+  .inspector-tabs { height: 40px; min-height: 40px; padding: 0 8px; }
+  .inspector-tab { min-height: 40px; padding: 0 12px; font-size: 12.5px; }
   .tab-panel { padding: 10px 12px 12px; }
   #panel-moves { max-height: 58dvh; }
   .moves-toolbar { margin-bottom: 8px; }
@@ -2062,50 +2083,114 @@ html.dark .toggle-pill > span { background: var(--muted); }
   .move-number { font-size: 11.5px; }
   .moves-grid-head { font-size: 11.5px; }
 
-  .panel-head h2 { font-size: 16px; }
-  .review-hero { padding: 14px; }
+  .panel-head h2 { font-size: 15.5px; }
+  .review-hero { padding: 12px; }
+  .review-hero h3, #review-hero-title { font-size: 15px; }
   .review-presets { gap: 4px; }
-  .review-preset { padding: 8px 4px; }
+  .review-preset { min-height: 0; padding: 6px 4px; }
+  .review-presets-compact .review-preset { min-height: 32px; padding: 4px 6px; }
   .review-dashboard-bar { padding: 8px; }
-  .settings-section { padding: 12px; }
-  .settings-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .theme-card { min-height: 44px; }
+
+  .settings-scroll { gap: 10px; }
+  .settings-section { padding: 10px; gap: 8px; }
+  .settings-themes { gap: 6px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .theme-card { min-height: 0; padding: 6px; gap: 4px; }
+  .theme-card-swatch { width: 22px; height: 22px; }
+  .theme-card-label { font-size: 11.5px; }
+  .settings-toggle-row { min-height: 46px; padding: 8px 10px; }
+
   .segmented { flex-wrap: wrap; }
-  .segmented-btn { min-height: 44px; flex: 1 1 auto; padding: 0 10px; font-size: 13px; }
-  .time-control-groups { padding: 8px 10px; }
-  .time-pill { min-height: 44px; padding: 0 14px; font-size: 12.5px; }
+  .segmented-btn { height: 38px; min-height: 38px; flex: 1 1 auto; padding: 0 9px; font-size: 12px; }
+  .segmented.scout-filters .segmented-btn { height: 36px; min-height: 36px; padding: 0 6px; font-size: 11px; }
+  .history-mode .segmented-btn { height: 34px; min-height: 34px; padding: 0 5px; font-size: 11px; }
+  .scout-batch-scope .segmented-btn { height: 32px; min-height: 32px; padding: 0 4px; font-size: 10px; }
+
+  .time-control-groups { padding: 7px 8px; gap: 5px; }
+  .time-pill { min-height: 38px; padding: 0 11px; font-size: 12px; }
   .elo-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .elo-presets button { width: 100%; min-width: 0; height: auto; min-height: 46px; padding: 6px; white-space: nowrap; line-height: 1.15; }
+  .elo-presets button { width: 100%; min-width: 0; height: auto; min-height: 42px; padding: 5px 6px; white-space: nowrap; line-height: 1.15; }
   .elo-presets button:last-child { grid-column: span 2; }
   .elo-presets button span { display: block; }
-  .mode-option { min-height: 58px; padding: 10px; }
-  .mode-option .mode-icon { width: 36px; height: 36px; flex: none; }
-  .dialog-close { width: 44px; height: 44px; }
+
+  .mode-options { gap: 6px; }
+  .mode-option {
+    min-height: 50px;
+    padding: 8px 9px;
+    gap: 8px;
+    grid-template-columns: 30px minmax(0, 1fr) 17px;
+  }
+  .mode-option .mode-icon { width: 30px; height: 30px; flex: none; }
+  .dialog-close { width: 38px; height: 38px; }
   .dialog-head { align-items: flex-start; }
-  .field-label { font-size: 12px; }
-  .field select.input { height: 44px; }
-  .settings-toggle-row { min-height: 52px; }
-  .btn { min-height: 44px; }
-  .btn-compact { min-height: 44px; }
-  .icon-btn { width: 44px; height: 44px; }
-  .move-cell { min-height: 44px; }
-  .scout-profile-refetch,
-  .scout-profile-remove { width: 44px; height: 44px; }
-  .scout-subtab { min-height: 44px; }
-  .sample-item, .editor-piece, .editor-tool, .editor-chip, .opening-toggle,
-  .opening-move, .opening-result, .history-row, .review-preset, .keymoment-btn,
-  .pv-btn { min-height: 44px; }
-  .shortcut-row { min-height: 36px; }
-  .btn { min-height: 44px; }
-  .btn-compact { min-height: 44px; }
-  .topbar-new-game.btn-compact { min-height: 44px; height: 44px; }
-  .dialog-card { border-radius: 14px; }
+  .field-label { font-size: 11.5px; }
+  .field select.input { height: 38px; }
+  .dialog-card { padding: 12px; border-radius: 12px; }
   .dialog-actions { flex-wrap: wrap; }
   .dialog-actions .btn { flex: 1 1 120px; }
 
+  .btn { min-height: 40px; }
+  .btn-compact { height: 34px; min-height: 34px; padding: 0 10px; font-size: 11.5px; }
+  .topbar-new-game.btn-compact { height: 40px; min-height: 40px; }
+  .scout-batch-actions .btn { height: 38px; min-height: 38px; }
+
+  .scout-fetch-card, .scout-form-card, .scout-batch-card { padding: 10px; }
+  .scout-profile-row { padding: 5px 8px; }
+  .scout-profile-refetch,
+  .scout-profile-remove { width: 36px; height: 36px; }
+  .scout-subtabs { min-height: 38px; margin: 2px 0 10px; }
+  .scout-subtab { min-height: 38px; padding: 0 8px; }
+
+  .history-kpis { gap: 6px; }
+  .history-kpi { padding: 8px; }
+  .history-kpi-value { font-size: 15px; }
+  .history-row { min-height: 0; padding: 8px; gap: 5px; }
+  .history-row-title { font-size: 12.5px; }
+  .history-row-meta { font-size: 10px; }
+  .history-row-actions { gap: 4px; }
+  .history-row-actions .btn { height: 32px; min-height: 32px; padding: 0 9px; font-size: 10px; }
+  .history-empty { padding: 12px; }
+
+  .import-textarea { height: 120px; }
+  .sample-list { gap: 3px; }
+  .sample-item { min-height: 0; padding: 5px 7px; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 7px; }
+  .sample-mark { width: 24px; height: 24px; }
+
+  .editor-card { padding: 9px; gap: 7px; }
+  .editor-body { gap: 7px; }
+  .editor-palette { gap: 3px; }
+  .editor-piece { height: 36px; min-height: 36px; }
+  .editor-tools { gap: 4px; }
+  .editor-tool { height: 36px; min-height: 36px; font-size: 10.5px; }
+  .editor-chip { min-height: 32px; padding: 4px 7px; font-size: 10px; }
+
+  .training-line-bar { padding: 8px; gap: 6px; }
+  .training-line { font-size: 11.5px; }
+  .training-line-actions .btn { height: 36px; min-height: 36px; }
+
+  .opening-toggle { min-height: 40px; }
+  .opening-move, .opening-result { min-height: 0; flex: none; }
+  .keymoment-btn, .pv-btn { min-height: 34px; }
   .opening-search { flex-wrap: nowrap; }
-  .opening-search-field { height: 44px; }
-  #btn-opening-search { height: 44px; }
+  .opening-search-field { height: 38px; }
+  #btn-opening-search { height: 38px; }
+}
+
+/* Compact form typography on phones; keep 16px only on iOS Safari to avoid focus auto-zoom. */
+@media (max-width: 640px) {
+  input, textarea, select,
+  .field .input,
+  .opening-search-field input,
+  .history-search .input { font-size: 13px !important; }
+  textarea.import-textarea,
+  textarea.export-textarea { font-size: 12px !important; line-height: 1.5; }
+}
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 640px) {
+    input, textarea, select,
+    .field .input,
+    .opening-search-field input,
+    .history-search .input { font-size: 16px !important; }
+  }
 }
 
 @media (max-width: 391px) {

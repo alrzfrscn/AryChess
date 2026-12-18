@@ -31,7 +31,7 @@
     <link rel="stylesheet" href="assets/css/app.css" />
     <script type="module" src="assets/js/app.js"></script>
   </head>
-  <body>
+  <body class="eval-hidden">
     <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
       <defs>
         <symbol id="i-users" viewBox="0 0 24 24">
@@ -428,7 +428,7 @@
                 <span data-i18n="toolbar.resign">Resign</span>
               </button>
               <span class="tool-divider"></span>
-              <button type="button" class="tool-btn" data-action="eval" aria-pressed="true" data-i18n-title="toolbar.eval_title" title="Toggle evaluation bar (E)">
+              <button type="button" class="tool-btn" data-action="eval" aria-pressed="false" data-i18n-title="toolbar.eval_title" title="Toggle evaluation bar (E)">
                 <svg class="icon"><use href="#i-chart" /></svg>
                 <span data-i18n="toolbar.eval">Eval</span>
               </button>
@@ -1776,7 +1776,7 @@
                 </span>
                 <span class="toggle-pill" aria-hidden="true"><span></span></span>
               </button>
-              <button type="button" class="settings-toggle-row" id="settings-eval-toggle" aria-pressed="true">
+              <button type="button" class="settings-toggle-row" id="settings-eval-toggle" aria-pressed="false">
                 <span class="settings-toggle-copy">
                   <strong data-i18n="settings.eval_label">Evaluation bar</strong>
                   <small data-i18n="settings.eval_sub">Display the live centipawn advantage bar beside the board.</small>

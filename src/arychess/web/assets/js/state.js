@@ -10,7 +10,7 @@ export const app = {
   apiInfo: null,
   samples: [],
   orientation: "white",
-  evalVisible: true,
+  evalVisible: false,
   arrowsEnabled: false,
   evaluation: null,
   engine: null,
